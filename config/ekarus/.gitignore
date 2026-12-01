@@ -1,1 +1,3 @@
 temp_overrides.yml
+gcache/
+__pycache__/
