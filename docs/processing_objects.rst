@@ -274,6 +274,12 @@ read it, so that they read the value of the previous iteration before it is over
 As a consequence, only one-step delays are supported: delays other than ``0`` and ``-1`` (e.g. ``:-2``) raise an error.
 Longer delays must be implemented inside the processing objects (for example with the *delay* parameter of the filters).
 
+The two delays have different units. The *delay* parameter of the filters is counted in triggers of the filter:
+a filter is triggered only when its input is refreshed (see `Readiness check`_), and its delay buffer advances
+at each trigger. With a sensor that refreshes its output only at the end of each frame (as the ``CCD``), it is
+counted in sensor frames. A ``:-1`` connection is one simulation step (``main.time_step``). How to set the delay
+of a loop, also in multi-rate simulations, is described in :doc:`loop_delay`.
+
 Objects in the same group can be triggered at the same time.
 
 Readiness check
