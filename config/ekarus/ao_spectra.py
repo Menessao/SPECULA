@@ -278,7 +278,7 @@ def line_spectra(resp, grps, q, p, nu, out='block', nch=1, mem=4e8):
                 Aq = A[:, i0:i1].to(bk.C64)
                 for (a, b), Sab in S.items():
                     Gb = (Xr[a] * W).permute(1, 0, 2) @ Xr[b].permute(1, 2, 0).conj()   # (qc, Kc, Kc)
-                    Sab.view(len(nu), -1).add_(Aq @ Gb.reshape(i1 - i0, -1))
+                    Sab.view(len(nu), -1).addmm_(Aq, Gb.reshape(i1 - i0, -1))       # in place: no (Nnu, Kc^2) temporary
             else:
                 Xr = X.reshape(nch, C // nch, i1 - i0, -1)
                 if Gq is None:

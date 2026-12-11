@@ -511,6 +511,9 @@ class Loop:
     def _var_moments(self, k, order, n_mimo, single):
         """Block lag moments of the first k modes: G[d] = <Gamma S_p e^{2 i pi w d}> (d = -order..order),
         X[l] = <Xi e^{-2 i pi w l}> (l = 0..order), real (k x k), float64."""
+        key = (k, order, n_mimo, single)
+        if getattr(self, '_vm_cache', (None,))[0] == key:
+            return self._vm_cache[1]
         b = self._fold_block(k, n_mimo, None, single)
         dev, w, wts, Gam = b['dev'], b['w'], b['wts'], b['Gam']
         dd = torch.arange(-order, order + 1, device=dev, dtype=bk.F64)
@@ -521,6 +524,7 @@ class Loop:
             ws = (wts * Gam)[sl]
             G += torch.einsum('fd,fij->dij', ws[:, None] * torch.exp(2j * np.pi * w[sl, None] * dd), b['Sp'][sl].to(dev, bk.C128)).real
             X += torch.einsum('fl,fij->lij', wts[sl, None] * torch.exp(-2j * np.pi * w[sl, None] * ll), b['Xi'][sl].to(dev, bk.C128)).real
+        self._vm_cache = (key, (G, X, b['var']))
         return G, X, b['var']
 
     @staticmethod
@@ -530,13 +534,17 @@ class Loop:
         XX = torch.cat([X[l] for l in range(order + 1)], 0)
         return 0.5 * (GG + GG.T), XX
 
-    def optimize_fir(self, kind='var', order=2, k=None, n_inputs=None, n_mimo=None, single=True):
+    def optimize_fir(self, kind='var', order=2, k=None, n_inputs=None, n_mimo=None, single=True, min_gain=0.0):
         """Optimal FIR filter on the pseudo-open-loop measurements, u_o(t) = sum_{l=0..order} sum_i
         F_l[o, i] p_i(t - l) (order + 1 lags), closed form from the model spectra (normal equations).
         kind 'ar': each mode uses only its own measurements (all modes, fine per-mode spectra).
         kind 'var': the first k block modes (default all of the block) use the measurements of all k
-        modes (n_inputs=None) or of themselves + their n_inputs - 1 most coherent modes (integrated
-        normalised cross-power of the turbulence block); AR on the remaining modes. The VAR diagonal is
+        modes (n_inputs=None) or of themselves + n_inputs - 1 other modes chosen by greedy forward
+        selection on the cost J itself (see select_inputs; min_gain: stop adding inputs to a mode when the
+        next one reduces its variance by less than min_gain x the MEAN AR variance of the modes, i.e. one
+        absolute threshold for all the modes, which places the inputs where they reduce the total most);
+        AR on the
+        remaining modes. The VAR diagonal is
         corrected by AR(fine) - AR(block), as the MIMO bound. In feedback the filter is
         C = (I - P_d F)^-1 F (a matrix IIR); an RTC can also run F directly on the POL measurements."""
         o = order
@@ -548,22 +556,28 @@ class Loop:
         if kind == 'ar':
             return ctrl
         k = k or self.sp.K
-        n_mimo = n_mimo or int(2 ** max(12, np.ceil(np.log2(32 * self.fs))))
+        n_mimo = n_mimo or int(2 ** max(12, np.ceil(np.log2(8 * self.fs))))      # FIR moments: 8 s grid is enough (README)
         G, X, var = self._var_moments(k, o, n_mimo, single)
         GG, XX = self._stack(G, X, o, k)
-        if n_inputs is None or n_inputs >= k:
+        if n_inputs is None:
             inputs = np.tile(np.arange(k), (k, 1))
             D = GG.diagonal().sqrt()
             F = (torch.linalg.solve(GG / D[:, None] / D[None], XX / D[:, None]) / D[:, None]).T     # (k, k(o+1))
         else:
-            inputs = self._coherent(k, n_inputs)
-            idx = torch.tensor((np.arange(o + 1)[None, :, None] * k + inputs[:, None, :]).reshape(k, -1), device=GG.device)
-            Gs = GG[idx[:, :, None], idx[:, None, :]]                           # (k, n(o+1), n(o+1))
-            xs = XX[idx, torch.arange(k, device=GG.device)[:, None]]            # (k, n(o+1))
-            D = torch.diagonal(Gs, dim1=1, dim2=2).sqrt()
-            y = torch.linalg.solve(Gs / D[:, :, None] / D[:, None], (xs / D)[..., None])[..., 0] / D
+            inputs, gains = self._greedy(GG, XX, var, o, k, n_inputs, min_gain)
             F = torch.zeros((k, k * (o + 1)), dtype=bk.F64, device=GG.device)
-            F.scatter_(1, idx, y)
+            for n in np.unique((inputs >= 0).sum(1)):          # outputs with the same number of inputs
+                rows = np.flatnonzero((inputs >= 0).sum(1) == n)
+                sel = inputs[rows, :n]
+                idx = torch.tensor((np.arange(o + 1)[None, :, None] * k + sel[:, None, :]).reshape(len(rows), -1),
+                                   device=GG.device)
+                r_ = torch.tensor(rows, device=GG.device)
+                Gs = GG[idx[:, :, None], idx[:, None, :]]                       # (r, n(o+1), n(o+1))
+                xs = XX[idx, r_[:, None]]                                       # (r, n(o+1))
+                D = torch.diagonal(Gs, dim1=1, dim2=2).sqrt()
+                y = torch.linalg.solve(Gs / D[:, :, None] / D[:, None], (xs / D)[..., None])[..., 0] / D
+                F[r_[:, None], idx] = y
+            self.var_gains = gains
         Jv = bk.n(var - (F * XX.T).sum(-1))
         # AR on the block diagonal (same grid) -> fine-minus-block correction
         Tb = torch.stack([torch.stack([torch.diagonal(G[o + m - l]) for m in range(o + 1)], -1) for l in range(o + 1)], -2)
@@ -575,14 +589,60 @@ class Loop:
         self.var_raw = Jv
         return ctrl
 
-    def _coherent(self, k, n):
-        """(k, n) input modes: each mode first, then its n - 1 most coherent modes (int |S_jk| / sqrt(P_j P_k))."""
-        B = self.sp.B['pp'][:, :k, :k]
-        A = np.abs(B).sum(0)
-        d = np.sqrt(np.diag(A))
-        Cn = A / np.outer(d, d)
-        np.fill_diagonal(Cn, np.inf)
-        return np.argsort(-Cn, 1)[:, :n]
+    def select_inputs(self, n_inputs, order=2, k=None, n_mimo=None, single=True, min_gain=0.0):
+        """Greedy forward selection of the VAR inputs of the first k modes on the cost J (see _greedy).
+        Returns inputs (k, n_inputs) (column 0 = the mode itself, -1 = not used) and gains (k, n_inputs):
+        variance reduction [nm^2] of each added input (column 0: own-AR gain over no correction)."""
+        k = k or self.sp.K
+        n_mimo = n_mimo or int(2 ** max(12, np.ceil(np.log2(8 * self.fs))))      # FIR moments: 8 s grid is enough (README)
+        G, X, var = self._var_moments(k, order, n_mimo, single)
+        GG, XX = self._stack(G, X, order, k)
+        return self._greedy(GG, XX, var, order, k, n_inputs, min_gain)
+
+    @staticmethod
+    def _greedy(GG, XX, var, o, k, n, min_gain=0.0):
+        """Forward stepwise selection, all outputs in one batch. Output m starts from its own measurements
+        (AR); at each step the candidate i with the largest exact reduction of J_m given the inputs already
+        chosen is added: with A = G_SS, y = A^-1 x_S, B = G_S,i, the gain is r^T (G_ii - B^T A^-1 B)^-1 r,
+        r = x_i - B^T y (Schur complement of the normal equations; = conditional Granger gain for Gaussian
+        signals). It accounts for the mode's own past, for redundancy between candidates, and for the
+        frequency weighting of the loop (noise, delay, DM), which a cross-spectrum threshold does not."""
+        P = o + 1
+        dev = GG.device
+        D = GG.diagonal().sqrt()
+        Gb = (GG / D[:, None] / D[None]).reshape(P, k, P, k).permute(1, 3, 0, 2)    # (i, j, P, P), scaled
+        Xb = (XX / D[:, None]).reshape(P, k, k).permute(2, 1, 0)                   # (out, in, P)
+        ar = torch.arange(k, device=dev)
+        sel = ar[:, None].clone()                                                  # (k, 1)
+        y0 = torch.linalg.solve(Gb[ar, ar], Xb[ar, ar][..., None])[..., 0]
+        Jc = var - (y0 * Xb[ar, ar]).sum(-1)
+        gains = [var - Jc]
+        thr = min_gain * Jc.mean()                            # one absolute threshold: min_gain x mean AR variance
+        active = torch.ones(k, dtype=torch.bool, device=dev)
+        I = torch.eye(P, dtype=GG.dtype, device=dev)
+        for t in range(1, min(n, k)):
+            T = sel.shape[1]
+            A = Gb[sel[:, :, None], sel[:, None, :]].permute(0, 1, 3, 2, 4).reshape(k, T * P, T * P)
+            b = Xb[ar[:, None], sel].reshape(k, T * P)
+            y = torch.linalg.solve(A, b[..., None])[..., 0]
+            B = Gb[sel].permute(0, 1, 3, 2, 4).reshape(k, T * P, k, P)               # (out, TP, cand, P)
+            AiB = torch.linalg.solve(A, B.reshape(k, T * P, k * P)).reshape(k, T * P, k, P)
+            Sc = Gb[ar, ar][None] - torch.einsum('ozca,ozcb->ocab', B, AiB)           # (out, cand, P, P)
+            r = Xb - torch.einsum('ozca,oz->oca', B, y)                               # (out, cand, P)
+            used = torch.zeros((k, k), dtype=torch.bool, device=dev)
+            used[ar[:, None], sel] = True
+            Sc[used] = I
+            g = (r * torch.linalg.solve(Sc, r[..., None])[..., 0]).sum(-1)
+            g[used] = -np.inf
+            gbest, best = g.max(1)
+            active &= gbest > thr
+            sel = torch.cat([sel, best[:, None]], 1)          # inactive outputs: kept for shape, marked -1 below
+            Jc = Jc - torch.where(active, gbest, 0)
+            gains.append(torch.where(active, gbest, 0))
+        inputs = bk.n(sel).copy()
+        g = np.stack([bk.n(x) for x in gains], 1)
+        inputs[:, 1:][g[:, 1:] <= 0] = -1                                          # inputs not used
+        return inputs, g
 
     def _cost_fir(self, ctrl):
         o = ctrl.order

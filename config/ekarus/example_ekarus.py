@@ -74,3 +74,9 @@ print(f'  robustness, wind x1.5: bound {C.rms(Jb_true):.2f}; IIR2 fixed with gai
 print('\nrun times [s]:', ', '.join(f'{k} {v:.1f}' for k, v in T.items()))
 print(f'spectra: maps {sp.info["t_maps"]:.1f}s, per-mode {sp.info["t_permode"]:.1f}s, block {sp.info["t_block"]:.1f}s; '
       f'MIMO {loop.mimo_dev}, Wilson iterations {loop.wilson_it}; peak GPU memory {bk.peak_mem_gb():.1f} GB')
+
+# per-mode variances [nm^2] for plotting (plot_ekarus.py)
+np.savez(os.path.join(OUT, f'results_pyr{RMOD:.1f}_{N_SUB}x{N_SUB}_s{SEEING:.1f}_K{K}.npz'),
+         siso=siso['J'], mixed=mixed['J'], K=sp.K, **{c: ctrl[c].J for c in ctrl},
+         wind15_bound=Jb_true, wind15_iir2_g08=J_rob, wind15_iir2_reopt=J_reopt,
+         wind15_var2=J_var_rob, wind15_var2_reopt=J_var_reopt)

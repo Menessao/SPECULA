@@ -3,19 +3,25 @@
 ## A study in a few lines
 ```python
 import ao_spectra as A, ao_control as C
-sp = A.ekarus(n_sub=40, rmod=2.0, seeing=1.5)      # nominal spectra, 375 KL modes, K = 100 block
-sp.save('spectra.fits')                             # A.ModalSpectra.load(...) later
+sp = A.ekarus(n_sub=40, rmod=2.0, seeing=1.5, n_block=200)   # nominal spectra, 375 KL modes, 200 x 200 block
+sp.save('spectra.fits')                                      # A.ModalSpectra.load(...) later
 loop = C.Loop(sp, fs=1000, delay=2, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5))
-Jb = loop.bound('siso')['J']                        # per-mode causal Wiener bound [nm^2]
-Jm = loop.bound('mixed', 100)['J']                  # MIMO on the first 100 modes + SISO on the rest
-ctrl = loop.optimize('iir2')                        # one IIR2 per mode, all modes in one batch
-J = C.Loop(sp, 1000, 2, wind_scale=1.5, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5)).cost(ctrl, gain=0.8)
-sp2 = sp.regenerate(beta=3.5)                       # spatial changes need new spectra
+b = loop.bound('siso')                     # b['rms']: per-mode residual [nm], b['total']: total [nm rms]
+m = loop.bound('mixed', 200)               # MIMO on the first 200 modes + SISO on the rest
+iir2 = loop.optimize('iir2')               # one feedback IIR2 per mode, each on its own cost (batched)
+var2 = loop.optimize_fir('var', 2)         # VAR(2) on the POL measurements of the first 200 modes
+print(b['total'], m['total'], iir2.total, var2.total)                          # nm rms
+J = C.Loop(sp, 1000, 2, wind_scale=1.5, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5)).cost(iir2, gain=0.8)
+print(C.rms(J))                            # cost() returns per-mode variances [nm^2]; C.rms -> total nm
+sp2 = sp.regenerate(beta=3.5)              # spatial changes need new spectra
 res = C.sweep(sp, kinds=('leaky', 'iir2'), loop_kw=dict(fs=1000, **C.budget(40, 2.0, 1.5)),
               flux=[10, 100], wind_scale=[0.7, 1, 1.5])
 ```
-`example_ekarus.py` runs the full example (spectra, three bounds, three controllers on all modes, robustness case,
-J/J_bound table, run times, memory). `turbulence_spectra.ipynb` is the validation and plotting front-end.
+Residuals are reported in nm rms: `rms` per mode and `total` (square root of the sum of the per-mode
+variances). The per-mode variances `J` [nm^2] are kept because they add up over modes.
+`example_ekarus.py` runs the full example (spectra, three bounds, leaky / IIR2 / IIR3 / AR / VAR on all modes, a
+robustness case, per-mode table in nm, run times, memory). `turbulence_spectra.ipynb` is the validation and plotting
+front-end.
 
 ## Files
 | File | Content |
@@ -23,7 +29,8 @@ J/J_bound table, run times, memory). `turbulence_spectra.ipynb` is the validatio
 | `_backend.py` | the only place where the device is chosen (torch; GPU if present, else CPU). `AO_DEVICE`, `AO_DEV64` |
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
 | `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute`, `ekarus` |
-| `ao_control.py` | `Loop`, bounds, plant, `optimize`, `cost`, `sweep`, `budget` (error-budget products) |
+| `var_selection_ekarus.py`, `plot_ekarus.py` | reduced-input VAR vs full VAR with the selection check; plots of `example_ekarus.py` |
+| `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms`, `budget` |
 | `wiener_bound.py`, `sd_model.py`, `README_sensitivity.md` | references (unchanged) |
 | `tests/` | validation: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
 
@@ -61,20 +68,21 @@ J/J_bound table, run times, memory). `turbulence_spectra.ipynb` is the validatio
 - Not modelled: chromatism, boiling, the noise of the flux normalisation, EMCCD excess noise.
 
 ## MIMO resolution (convergence test, ekarus 40x40 rMod 2, 50 modes, fs = 1 kHz)
-| block step | MIMO grid | MIMO total [nm^2] |
+| block step | MIMO grid | MIMO total [nm rms] |
 |---|---|---|
-| 3.4 Hz | 2^15 | 151.6 |
-| 0.40 Hz | 2^15 | 143.8 |
-| 0.12 Hz | 2^15 | 144.7 |
-| 0.045 Hz (= per-mode grid) | 2^13 / 2^14 / 2^15 / 2^16 | 336 / 150.6 / 141.4 / 140.9 |
-SISO on the same modes: 249.7. Two findings:
+| 3.4 Hz | 2^15 | 12.31 |
+| 0.40 Hz | 2^15 | 11.99 |
+| 0.12 Hz | 2^15 | 12.03 |
+| 0.045 Hz (= per-mode grid) | 2^13 / 2^14 / 2^15 / 2^16 | 18.33 / 12.27 / 11.89 / 11.87 |
+SISO on the same modes: 15.80 nm. Two findings:
 1. The MIMO bound needs the Wilson grid to span about 32 s (2^15 at 1 kHz). With a coarser grid the long tip/tilt
    memory (L0 / v_min ~ 5 s) wraps on the circle, no exact causal factor exists, and the bound is wrong by up to
-   2x even though the scalar cepstral SISO bound is still within 2 %. The SISO fine-minus-coarse correction therefore
-   does NOT repair a coarse MIMO grid; it is kept only for the block-diagonal interpolation (< 1 %).
-2. The cross spectra need a block step of about 0.4 Hz or finer (2 % level). A 375 x 375 block at 0.2 Hz would take
-   ~25 GB, so the default block is K = 100 at 0.2 Hz (2.6 GB); larger K is possible (`n_block`, memory 24 K^2
-   nu_max / dnu_block bytes) and runs the Wilson factorisation on the CPU when it does not fit the GPU.
+   2x in variance even though the scalar cepstral SISO bound is still within 2 %. The SISO fine-minus-coarse
+   correction therefore does NOT repair a coarse MIMO grid; it is kept only for the block-diagonal interpolation (< 1 %).
+2. The cross spectra need a block step of about 0.4 Hz or finer (1 % in rms). The default block step is 0.2 Hz;
+   block memory is 24 K^2 nu_max / dnu_block bytes: K = 100: 2.6 GB, K = 200: 10 GB (16 GB GPU peak while computing,
+   ~2 min to save/load the FITS). The Wilson arrays (4 x K^2 x 2^14 complex64: 10 GB at K = 200) stay on the GPU
+   when they fit, else in host RAM with the work streamed through the GPU in frequency chunks.
 Each channel is whitened by its scalar minimum-phase factor before the Wilson iteration (exact; needed because S_p
 spans 8 decades between tip/tilt and the noise floor).
 
@@ -86,6 +94,34 @@ spans 8 decades between tip/tilt and the noise floor).
   by var_phi / J up to 1e4 (tip/tilt), and float32 errs by up to 3e-3 there; these arrays are small anyway.
 - Line integrals (engine), pyramid maps: float32 / complex64 in the engine (exact modal variances to < 0.1 %),
   complex128 in the pyramid model.
+
+## AR / VAR filters on the pseudo-open-loop measurements (`optimize_fir`)
+u_o(t) = sum_{l=0..p} sum_i F_l[o, i] p_i(t - l): order p, p + 1 lags, on the POL measurements p (residual
+measurement + P_d u). The cost is the same J(F) as the bounds, quadratic in the taps, so the optimum is the solution
+of the normal equations built from the lag moments <Gamma S_p e^{2 i pi w d}> and <Xi e^{-2 i pi w l}> of the model
+spectra (no iteration, no local minima). `'ar'`: each mode uses only its own measurements (all modes, fine per-mode
+spectra). `'var'`: each of the first K block modes uses the measurements of all K modes (`n_inputs=None`, default) or
+of itself and n - 1 other modes (`n_inputs=n`) chosen by greedy forward selection on J itself (`select_inputs`):
+starting from AR, each step adds the input with the largest exact variance reduction given the inputs already chosen
+(Schur complement of the normal equations; for Gaussian signals the conditional Granger gain). Unlike a threshold on
+the cross-spectra this accounts for the mode's own past, for redundancy between inputs and for the loop weighting
+(noise, delay, DM); `min_gain` stops adding inputs to a mode below a relative gain, so n varies per mode;
+AR on the remaining modes; the VAR diagonal gets the same AR(fine) - AR(block) correction as the MIMO bound.
+For long orders AR -> SISO bound and VAR -> MIMO bound (tested). In feedback the filter is C = (I - P_d F)^-1 F,
+a matrix IIR (P_d is the same scalar for every mode); an RTC can also run F directly on the POL measurements.
+`min_gain` is relative to the MEAN AR variance of the modes: one absolute threshold for all the modes, so an input
+is kept wherever it reduces the total variance by more than min_gain x the mean mode variance (a threshold relative
+to each mode's own AR variance stops tip/tilt early, where 2 % is a much larger absolute loss than on mode 100).
+FIR moments use an 8 s folding grid (2^13 at 1 kHz: = 2^15 to 1e-5) and tolerate a coarse block (0.8 Hz: 1.5e-3
+per mode, same picks), so a 375 x 375 block at 0.8 Hz (`n_block=375, dnu_block=0.8`, 9 GB, 43 s, 21 GB GPU peak)
+gives VAR on all the modes.
+ekarus nominal case, VAR(2) on all 375 modes (`var_selection_ekarus.py`): AR 33.12, full VAR 24.24 nm (full VAR on
+the 200 block only: 27.55); own + <= 20 with the 2 % stop (0.059 nm^2): 28.95 nm with 4.4 inputs per mode on
+average (per-mode relative 2 % stop: 29.14 nm with about the same number of inputs); own + 20 without stop:
+26.55 nm. The inputs go to the low orders (modes 1-10: 11.9 on average, tip/tilt at the limit of 20; 301-375: 0.4).
+82 % of the first picks have |delta m| = 1, the derivative coupling expected for frozen flow.
+No sensitivity constraint is applied, and `cost()` of an AR / VAR filter is implemented for gain = 1 only (a gain
+error changes the POL reconstruction).
 
 ## Optimiser
 All modes and 20 starts (sd_model's defaults, resonant and random) in one batch, damped Newton with exact per-element
@@ -100,6 +136,8 @@ penalty. Coarse grid 2^12, warm start from the neighbouring modes, polish on the
    r0, wind and speed spread applied in `Loop` = recomputed spectra (3e-7).
 2. `test_sign.py`: cross-spectrum sign by a frozen-flow time-domain simulation.
 3-4. `test_bounds.py`: SISO bound = `sd_model` (1e-15) and `wiener_bound.py` (3e-5), J(F_opt) = bound, exact plant with
-   DM and fractional delay; MIMO decoupled = SISO, coupled <= SISO, delayed copy = direct Wilson (2e-5).
+   DM and fractional delay; MIMO decoupled = SISO, coupled <= SISO, delayed copy = direct Wilson (2e-5);
+   AR / VAR: AR(60) = SISO bound, VAR(60) = MIMO bound, VAR <= AR, cost() = design value; greedy selection with
+   all the modes allowed = full VAR, with one input = AR, its gains add up to the fitted J.
 5. `test_optim.py`: batched optimiser <= 1.001 x Nelder-Mead.
 7. `tests/wiener_bound_verify.py` (reference brute-force FIR, `wiener_bound.py` unchanged): ratios 0.99-1.01 as before.

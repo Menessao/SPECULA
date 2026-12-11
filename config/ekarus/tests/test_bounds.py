@@ -117,3 +117,13 @@ def test_ar_var():
         assert np.all(var.J <= ar.J * (1 + 1e-9)) and np.all(ar.J >= Js * (1 - 1e-6)) and np.all(var.J >= Jm * (1 - 1e-4))
         assert np.allclose(loop.cost(var), var.J, rtol=1e-6) and np.allclose(loop.cost(ar), ar.J, rtol=1e-9)
     assert np.allclose(ar.J, Js, rtol=2e-3) and np.allclose(var.J, Jm, rtol=2e-3)
+    # greedy selection: with all the modes allowed it equals the full VAR; n = 1 equals AR on the block grid
+    v2 = loop.optimize_fir('var', 2, n_mimo=2 ** 13, single=False)
+    g2 = loop.optimize_fir('var', 2, n_inputs=2, n_mimo=2 ** 13, single=False)
+    g1 = loop.optimize_fir('var', 2, n_inputs=1, n_mimo=2 ** 13, single=False)
+    a2 = loop.optimize_fir('ar', 2)
+    assert np.allclose(g2.J, v2.J, rtol=1e-9) and np.allclose(g1.J, a2.J, rtol=1e-9)
+    assert list(g2.inputs[0]) == [0, 1] and list(g2.inputs[1]) == [1, 0]
+    # gains: own-AR gain + added gains = var - J (block grid, before the fine-grid correction)
+    vb = loop._var_moments(2, 2, 2 ** 13, False)[2].cpu().numpy()
+    assert np.allclose(vb - loop.var_gains.sum(1), loop.var_raw, rtol=1e-8)
