@@ -5,10 +5,8 @@ import os
 from specula.mmlib.utils import radial_order
 
 def save_perfect_correction_vector(dir_path:str,Nmodes:int=660,Ncorrmodes:int=500):
-
     residuals = np.ones(Nmodes)
     residuals[:Ncorrmodes] = 0
-    
     dirpath = os.path.join(dir_path,'data')
     os.makedirs(dirpath,exist_ok=True)
     fname = f'correction_vector_perfect{Ncorrmodes}modes.fits'

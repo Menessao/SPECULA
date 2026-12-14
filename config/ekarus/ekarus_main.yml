@@ -38,7 +38,7 @@ source_ngs:
 # Telescope pupil geometry
 pupilstop:
   class:             'Pupilstop'
-  tag:               'Copernico_pupil_160pixels'
+  tag:               'dm468_160pix_160pixels' #'Copernico_pupil_160pixels'
 
 # Multi-layer atmospheric model
 atmo:
@@ -127,7 +127,7 @@ dm:
   ifunc_object:      'dm468_160pix_ifunc' #'DM468_ifunc'   #'DM468_ifunc' #    # Influence functions
   m2c_object:        'dm468_160pix_m2c' #'M2C_KL_OOPAO_synthetic'  #'DM468_m2c'     #'DM468_m2c' #   # Modal-to-command matrix
   height:            0                # Ground-conjugated DM
-  nmodes:            450
+  nmodes:            440
   inputs:
     in_command:      'filter.out_comm'
   outputs:           ['out_layer']

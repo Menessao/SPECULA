@@ -4,14 +4,14 @@
 # Push-pull command generator
 pushpull:
   class:        'PushPullGenerator'
-  nmodes:       450                         # Number of DM actuators
+  nmodes:       350                         # Number of DM actuators
   amp:          10  
   outputs:   ['output']
 
 # Interaction matrix calibrator
 pyr_im_calibrator:
   class:     'ImCalibrator'
-  nmodes:    450                         # Number of modes to calibrate
+  nmodes:    350                         # Number of modes to calibrate
   im_tag:    'pyr3.0_s2.0_pcim_temp'            # Output IM filename
   overwrite: true                         # Overwrite existing files
   inputs:
@@ -20,7 +20,7 @@ pyr_im_calibrator:
 
 # Override main simulation parameters
 main_override:
-  total_time: 0.9                # 450 modes × 2 (push+pull) × 0.001s
+  total_time: 0.70                # 350 modes × 2 (push+pull) × 0.001s
 
 ################################## ATMO RESIDUAL #####################################
 seeing_random:
@@ -50,12 +50,12 @@ modal_analysis_random:
     in_ef: 'atmo_random.out_source_ngs_ef'
   outputs: ['out_modes']
 
-# scale_random:
-#   class:  'BaseOperation'
-#   constant_mul_data: 'correction_vector_450modes_c0.99' 
-#   inputs:
-#     in_value1: 'modal_analysis_random.out_modes'
-#   outputs: ['out_value']
+scale_random:
+  class:  'BaseOperation'
+  constant_mul_data: 'correction_vector_350modes_c0.99-c0.20' 
+  inputs:
+    in_value1: 'modal_analysis_random.out_modes'
+  outputs: ['out_value']
 
 # DM applying partial correction
 dm_random:
@@ -65,7 +65,7 @@ dm_random:
   m2c_object:        'dm468_160pix_m2c'        # Modal-to-command matrix
   height:            0.0                # Ground-conjugated DM
   inputs:
-    in_command: 'modal_analysis_random.out_modes'
+    in_command: 'scale_random.out_value' #'modal_analysis_random.out_modes'
   outputs: ['out_layer']
 
 atmo_pc:
@@ -87,7 +87,7 @@ ef_mode:
 # Override DM to use calibration commands
 dm_override:
   sign: 1                                 # Use positive sign for calibration (default is -1)
-  nmodes: 450                            # Use all modes for calibration
+  nmodes: 350                            # Use all modes for calibration
   inputs:
     in_command: 'pushpull.output'         # Connect to push-pull generator
 

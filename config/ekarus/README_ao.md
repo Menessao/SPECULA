@@ -29,6 +29,7 @@ front-end.
 | `_backend.py` | the only place where the device is chosen (torch; GPU if present, else CPU). `AO_DEVICE`, `AO_DEV64` |
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
 | `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute`, `ekarus` |
+| `alias_nonlinear.py`, `aliasing_spectra.ipynb` | E2E reference of the aliasing spectra (frozen flow through the nonlinear pyramid); derivation and validation of the analytic ones |
 | `var_selection_ekarus.py`, `plot_ekarus.py` | reduced-input VAR vs full VAR with the selection check; plots of `example_ekarus.py` |
 | `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms`, `budget` |
 | `wiener_bound.py`, `sd_model.py`, `README_sensitivity.md` | references (unchanged) |

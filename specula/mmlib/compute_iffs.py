@@ -342,8 +342,8 @@ if __name__ == "__main__":
 
     
     Npix = 160
-    compute_and_save_influence_functions(ekarus_dir,tag=f'dm468_{Npix}pix', pupil_pixels=Npix, n_acts=24, pupil_mask_tag=f'Copernico_pupil_{Npix}pixels',
-                                          geom='alpao', r0=3e-2, obsratio=0.0, diaratio=1.0, D=1.82, margin=0)
+    compute_and_save_influence_functions(ekarus_dir,tag=f'dm468_{Npix}pix', pupil_pixels=Npix, n_acts=24, #pupil_mask_tag=f'Copernico_pupil_{Npix}pixels',
+                                          geom='alpao', r0=3e-2, obsratio=0.32, diaratio=1.0, D=1.82, margin=0)
 
     # Npix = 120
     # # compute_and_save_influence_functions(vlt_dir,tag=f'dm1200_{Npix}pix', pupil_pixels=Npix, n_acts=42, pupil_mask_tag='vlt_pupil',

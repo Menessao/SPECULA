@@ -2,8 +2,8 @@
 # as a function of a single frame of the Pyramid WFS
 pyr_pupdata:
   class: 'PyrPupdataCalibrator'
-  thr1: 0.05
-  thr2: 0.02
+  thr1: 0.1
+  thr2: 0.05
   display_debug: false
   slopes_from_intensity: true
   output_tag:        'pyr_pupdata_40x40_scratch'
@@ -12,7 +12,7 @@ pyr_pupdata:
     in_i: 'pyr.out_i'
 
 pyr_override:
-  mod_amp:           0.0   # Modulation radius (in lambda/D units)
+  mod_amp:           20.0   # Modulation radius (in lambda/D units)
   inputs:
     in_ef: 'prop.out_source_ngs_ef'
 

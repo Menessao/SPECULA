@@ -95,7 +95,13 @@ class Pyramid:
         assert os * sp_pyr.toccd_side == N and n_pup % os == 0, 'non-integer detector binning'
         if pupdata is not None:
             from astropy.io import fits
-            kw['valid_idx'] = fits.getdata(pupdata, 1)
+            # pupdata indices refer to the camera frame (output_resolution), where SPECULA centres the
+            # toccd_side x toccd_side pyramid image: 10x10 / 20x20 use 30 / 60 px of the 120 px frame
+            side, frame = sp_pyr.toccd_side, int(p['output_resolution'])
+            off, idx = (frame - side) // 2, fits.getdata(pupdata, 1).astype(np.int64)
+            r, c = idx // frame - off, idx % frame - off
+            assert min(r.min(), c.min()) >= 0 and max(r.max(), c.max()) < side, 'pupdata outside the pyramid image'
+            kw['valid_idx'] = r * side + c
         out = cls(n_pup, os, pad=N / n_pup, sep=p['pup_dist'] * os / 2 / n_pup, pupil=pupil,
                   fp_radius=sp_pyr.fp_masking * N / 2, rmod=p['mod_amp'], n_mod=sp_pyr.mod_steps, **kw)
         out.lam_nm = float(p['wavelengthInNm'])

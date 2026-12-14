@@ -28,15 +28,17 @@ ROOT = '/raid1/mmenessini/calibration/ekarus'
 
 # ============================================================================ inputs
 
-def budget(n_sub=40, rmod=2.0, seeing=1.5, n_modes=None, root=ROOT):
+def budget(n_sub=40, rmod=2.0, seeing=1.5, n_modes=None, root=ROOT, corr=(0.99, 0.4)):
     """ekarus error-budget products as Loop keyword arguments: rec (modes x signals, nm per signal),
-    alias_var (e2e og*a variance, nm^2), og, photon (mean normalised intensity per signal)."""
+    alias_var (e2e og*a variance, nm^2), og, photon (mean normalised intensity per signal).
+    corr: (max_corr, min_corr) of the partial-correction profile of the optical gains."""
     n_modes = n_modes or {10: 54, 20: 220, 40: 375}[n_sub]
     tag = f'pyr{rmod:.1f}_{n_sub}x{n_sub}'
-    st = f'{tag}_s{seeing:.1f}'
+    st = f'{tag}_{n_modes}modes_s{seeing:.1f}'
+    og_tag = f'{tag}_s{seeing:.1f}_{n_modes}modes_c{corr[0]:.3f}-{corr[1]:.3f}'
     g = lambda *p: fits.getdata(os.path.join(root, *p)).astype(np.float64)
     return dict(rec=fits.getdata(os.path.join(root, 'rec', f'{tag}_{n_modes}modes.fits'), 1).astype(np.float64),
-                alias_var=g('aliasing', st + '_aliasing.fits') ** 2, og=g('optgains', st + '_og_pl.fits'),
+                alias_var=g('aliasing', st + '_aliasing.fits') ** 2, og=g('optgains', og_tag + '_og_pl.fits'),
                 photon=g('aliasing', st + '_slopes_null.fits'))
 
 
