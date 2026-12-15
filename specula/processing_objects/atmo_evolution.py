@@ -52,10 +52,13 @@ def _positions(last_position, effective_position, wind_speed, delta_time, extra_
     and compute the effective position (accumulated position + constant offset) [pixel]"""
     extra_offset = wind_speed * extra_delta_time / pixel_pitch
     new_position = last_position + wind_speed * delta_time / pixel_pitch
-    new_position = xp.where(cycle_screens & (new_position + extra_offset + pixel_layer >= screen_size),
-                            0, new_position)
+    # The screens are periodic along x (FFT, period screen_size) and padded with their first
+    # columns (see compute()): wrapping modulo screen_size keeps the layers continuous
+    new_position = xp.where(cycle_screens & (new_position >= screen_size),
+                            new_position - screen_size, new_position)
     last_position[...] = new_position
-    effective_position[...] = new_position + extra_offset
+    effective_position[...] = xp.where(cycle_screens, (new_position + extra_offset) % screen_size,
+                                       new_position + extra_offset)
 
 
 class AtmoEvolution(BaseProcessingObj):
@@ -284,9 +287,16 @@ class AtmoEvolution(BaseProcessingObj):
             if i % 2 != 0:
                 temp_screen = self.xp.flip(temp_screen, axis=1)
 
+            # Period along x, then periodic padding so that a window starting anywhere
+            # in [0, period) (plus one pixel for the interpolation) stays inside the array
+            period = temp_screen.shape[1]
+            pad = pixel_phasescreens + 2
+            temp_screen = self.xp.concatenate([temp_screen] + [temp_screen] * (pad // period)
+                                              + [temp_screen[:, :pad % period]], axis=1)
+
             # Contiguous, otherwise affine_transform() makes a copy at each call
             self.phasescreens.append(self.xp.ascontiguousarray(temp_screen))
-            phasescreens_sizes.append(temp_screen.shape[1])
+            phasescreens_sizes.append(period)
 
         self.phasescreens_sizes_array = np.asarray(phasescreens_sizes)
 
