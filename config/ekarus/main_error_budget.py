@@ -7,17 +7,17 @@ import numpy as np
 from astropy.io import fits
 
 from specula.mmlib.yaml_overrides import write_yaml_overrides
-# from specula.mmlib.utils import get_pupil_mask, read_freq, r0_from_seeing
 from specula.mmlib.compute_rec import compute_and_save_rec
+# from specula.mmlib.utils import get_pupil_mask, read_freq, r0_from_seeing
 
 from specula.mmlib.save_correction_vector import save_correction_vector
 
 
 rMods = np.array([0,1,2,3,4,5]) #np.array([0,3,4,5])
-n_subaps = np.array([20,40]) #np.array([10,20,40])
-max_modes = np.array([220,350]) #np.array([54,220,375])
-n_modes = np.array([220,350])
-seeings = np.array([1.0,1.5,2.0])
+n_subaps = np.array([10,20,40])
+max_modes = np.array([54,220,350])
+n_modes = np.array([54,220,350]) #np.array([220,350])
+seeings = np.array([1.0,1.25,1.5,1.75,2.0])
 
 max_pup_dist = 60
 min_pup_dist = 14

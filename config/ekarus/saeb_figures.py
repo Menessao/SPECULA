@@ -18,17 +18,22 @@ import _backend as bk
 import ao_spectra as A
 import ao_control as C
 
-OUT = '/raid1/mmenessini/results/ekarus/saeb'
+OUT = '/raid1/mmenessini/results/ekarus/saeb'                         # caches (spectra, controllers, grids)
+DECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'saeb')   # saeb.tex + img/ (img gitignored)
 CAL = A.ROOT
 FS, DELTA, RON, SEE, RMOD = 1000.0, 2.0, 0.4 ** 2, 1.5, 5.0
-NM = {40: 350, 20: 220}
-PHI = {'hi': 1e6, 'mid': 1e5, 'lo': 1e4}                  # detected photons per ms on the whole detector
+NM = {40: 350, 20: 220, 10: 54}
+SUB = np.pi / 4 * 40 ** 2 * (1 - 0.32 ** 2)               # 40x40 subapertures: fluxes quoted in phot/ms/subap
+PHI = {'hi': 1e3 * SUB, 'mid': 1e2 * SUB, 'lo': 1e1 * SUB}   # detected photons per ms on the whole detector
+PHIS = SUB * np.logspace(0, 3.5, 8)
 LEVELS = ((0.995, 0.5), (0.99, 0.4), (0.9, 0.2), (0.8, 0.0))
-VIB = [(0, 15.0, 0.01, 20.0 ** 2), (0, 45.0, 0.01, 10.0 ** 2)]   # illustrative: mode, f0, damping, variance [nm^2]
-NAVY, TEAL, ORANGE, PLUM, LEAF, GREY, RED = '#1F3A5F', '#1497A3', '#E07A2F', '#8B6BB8', '#3E9B5A', '#6B7280', '#C8385A'
-SEQ = (TEAL, ORANGE, PLUM, LEAF)
-CTRL = dict(leaky=LEAF, iir2=PLUM, iir6=RED, wiener='k')
-NAME = dict(leaky='leaky', iir2='IIR2', iir6='IIR6', wiener='Wiener')
+VIB = [(0, 45.0, 0.01, 20.0 ** 2), (0, 100.0, 0.01, 10.0 ** 2)]   # illustrative: mode, f0, damping, variance [nm^2]
+# MATLAB default colour order
+MB, MO, MY, MP, MG, MC, MR = '#0072BD', '#D95319', '#EDB120', '#7E2F8E', '#77AC30', '#4DBEEE', '#A2142F'
+NAVY, TEAL, ORANGE, PLUM, LEAF, GREY, RED = MB, MB, MO, MY, MP, '#6B7280', MR
+SEQ = (MB, MO, MY, MP)
+CTRL = dict(leaky=MP, iir2=MO, iir3=MY, iir6=MR, wiener=MB)
+NAME = dict(leaky='leaky', iir2='IIR2', iir3='IIR3', iir6='IIR6', wiener='Wiener')
 plt.rcParams.update({
     'font.family': 'Nimbus Sans', 'mathtext.fontset': 'custom', 'mathtext.rm': 'Nimbus Sans',
     'mathtext.it': 'Nimbus Sans:italic', 'mathtext.bf': 'Nimbus Sans:bold', 'font.size': 11, 'axes.titlesize': 11,
@@ -37,21 +42,31 @@ plt.rcParams.update({
     'axes.axisbelow': True, 'savefig.dpi': 300, 'figure.constrained_layout.use': True})
 
 
+PPI = 470          # rendered px per displayed inch: 11 pt in matplotlib = 7 pt on the slide, for every figure
+
+
 def fig_ax(wpx, hpx, *a, **k):
     return plt.subplots(*a, figsize=(wpx / 300, hpx / 300), **k)
 
 
+def fig_mm(w, h, *a, ppi=PPI, **k):
+    """figure that is shown w x h mm on the slide (\\includegraphics[width=w mm]): same font size on every slide."""
+    return plt.subplots(*a, figsize=(w / 25.4 * ppi / 300, h / 25.4 * ppi / 300), **k)
+
+
 def save(f, name):
-    f.savefig(f'{OUT}/img/{name}.png')
+    f.savefig(f'{DECK}/img/{name}.png')
     plt.close(f)
     torch.cuda.empty_cache()
     print('saved', name, flush=True)
 
 
 def flux_tex(x):
-    e = int(np.floor(np.log10(x) + 1e-9))
-    m = x / 10 ** e
-    return (f'$10^{{{e}}}$' if abs(m - 1) < 1e-6 else f'${m:g}\\times10^{{{e}}}$') + ' phot/ms'
+    """x: detected phot/ms on the whole detector -> label in phot/ms/subap (40x40 subapertures)."""
+    v = x / SUB
+    e = int(np.floor(np.log10(v) + 1e-9))
+    m = v / 10 ** e
+    return (f'{v:.0f}' if abs(m - 1) < 1e-6 else f'{v:.3g}') + ' phot/ms/subap'
 
 
 # ------------------------------------------------------------------------------------------------ data
@@ -208,9 +223,11 @@ def psd_axes(ax, ylab=None, xl=(0.1, 500), yl=None):
 def fig_s05():
     a = A.atmosphere(A.YML, SEE)
     h = np.array(a['h']) / 1e3
-    f, ax = fig_ax(1316, 817)
+    f, ax = fig_mm(53, 66)
     ax.plot(a['frac'], h, '-o', color=NAVY, ms=4)
-    ax.set(xlabel='$C_n^2$ fraction', ylabel='Altitude [km]', xlim=(0, 0.65), ylim=(-0.4, 17.5))
+    ax.set(xlabel='$C_n^2$ fraction', ylabel='Altitude [km]', xlim=(0, 0.65), ylim=(0.08, 22), yscale='log')
+    ax.set_yticks([0.1, 0.3, 1, 3, 10], ['0.1', '0.3', '1', '3', '10'])
+    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.xaxis.label.set_color(NAVY)
     b = ax.twiny()
     b.plot(a['v'], h, '-o', color=ORANGE, ms=4)
@@ -222,7 +239,7 @@ def fig_s05():
 
 def fig_s11():
     sp, a = spectra(), A.atmosphere(A.YML, SEE)
-    f, ax = fig_ax(2368, 892, 1, 2)
+    f, ax = fig_mm(144, 58, 1, 2)
     Vm = np.sum(np.array(a['frac']) * np.array(a['v']))
     from specula.mmlib.utils import radial_order
     for j, c in zip((1, 5, 41, 301), SEQ):
@@ -231,21 +248,19 @@ def fig_s11():
         ax[0].plot(sp.nu, S, color=c, label=f'KL {j}' + (' (tip)' if j == 1 else ''))
         ax[0].plot(fc, np.interp(fc, sp.nu, S), 'o', mfc='w', color=c, ms=5)
     psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e6))
-    ax[0].set_title('Turbulence;  ○: 0.3 (n+1) V/D')
+    ax[0].set_title('Turbulence')
     ax[0].legend(loc='lower left')
     nu = np.geomspace(0.1, 500, 400)
     Am = aliasing_map(40, 41)
     s = alias_var(40)[40] / sp.var('aa')[40]
-    ax[1].plot(sp.nu, sp.S['aa'][40] * s, 'k', lw=1.6, label='KL 41, all layers')
+    ax[1].plot(sp.nu, sp.S['aa'][40] * s, color=MB, lw=1.8, label='KL 41, all layers')
     d = a['D'] / 40
     i = np.argsort([-c / v for c, v in zip(a['frac'], a['v'])])[:4]
-    for l, c in zip(sorted(i), SEQ):
+    for l, c in zip(sorted(i), (MO, MY, MP, MG)):
         S = diag(Am, layers([a['frac'][l]], [a['v'][l]], [a['theta'][l]]), nu)[0, 0, 0].real * s
         ax[1].plot(nu, S, '--', color=c, label=f"{a['h'][l] / 1e3:.1f} km, {a['v'][l]:.0f} m/s")
-        fk = a['v'][l] / (2 * d)
-        ax[1].plot(fk, np.interp(fk, nu, S), 'v', color=c, ms=5)
     psd_axes(ax[1], yl=(1e-11, 1e-2))
-    ax[1].set_title('Aliasing (40×40), per layer;  triangles: $V_l/2d$')
+    ax[1].set_title('Aliasing (40×40), per layer')
     ax[1].legend(loc='lower left')
     save(f, 's11_fig')
 
@@ -260,7 +275,7 @@ def aliasing_map(n, j):
 
 def fig_s12():
     sp = spectra()
-    f, ax = fig_ax(2369, 892, 1, 2)
+    f, ax = fig_mm(144, 56, 1, 2)
     s = np.sqrt(alias_var(40)[:50] / sp.var('aa')[:50])
     nu = sp.nub
     # the block step is 0.2 Hz: tilt auto-spectra and cross-spectra start there
@@ -268,9 +283,8 @@ def fig_s12():
         lw = 1.8 if k == 2 else 1.0
         ax[0].plot(nu[1:], np.abs(sp.B['pp'][1:, 1, k - 1]), color=c, lw=lw, label=lab)
         ax[1].plot(nu[1:], np.abs(sp.B['aa'][1:, 1, k - 1]) * s[1] * s[k - 1], color=c, lw=lw, label=lab)
-    ax[1].plot(nu[1:], np.abs(sp.B['pa'][1:, 1, 1]) * s[1], 'k--', lw=1, label='tilt turb. × tilt alias.')
     psd_axes(ax[0], '$|S_{jk}|$ [nm$^2$/Hz]', xl=(0.2, 500), yl=(1e-9, 1e6))
-    psd_axes(ax[1], xl=(0.2, 500), yl=(1e-13, 1e0))
+    psd_axes(ax[1], xl=(0.2, 500), yl=(1e-9, 1e6))
     for x, t in zip(ax, ('Turbulence', 'Aliasing (40×40)')):
         x.set_title(t)
         x.legend(loc='lower left')
@@ -280,37 +294,51 @@ def fig_s12():
 def fig_s13():
     sp, j = spectra(), 40
     k0 = (2.5 / 1.5) ** (5 / 3)
-    nu, pp, aa = sp.nu, sp.S['pp'][j], sp.S['aa'][j] * alias_var(40)[j] / sp.var('aa')[j]
+    nu, pp, aa = sp.nu, sp.S['pp'][j].real, sp.S['aa'][j].real * alias_var(40)[j] / sp.var('aa')[j]
     fast = lambda S: np.interp(nu / 2, nu, S) / 2
-    f, ax = fig_ax(2368, 917, 1, 2, sharey=True)
+    f, ax = fig_mm(144, 58, 1, 2, sharey=True)
     for x, S, c in ((ax[0], pp, NAVY), (ax[1], aa, ORANGE)):
         x.plot(nu, S, color=c, lw=1.6, label='nominal: 1.5″, V')
         x.plot(nu, S * k0, '--', color=c, lw=1, label='seeing 2.5″')
         x.plot(nu, fast(S), ':', color=c, lw=1.2, label='wind 2V')
-        psd_axes(x, yl=(1e-10, 1e3))
+        psd_axes(x, xl=(0.1, 2100), yl=(1e-10, 1e3))
+        x.axvline(FS / 2, color=GREY, lw=0.8, ls=(0, (4, 3)))
+        x.text(FS / 2 * 1.08, 2e2, 'Nyquist', color=GREY, fontsize=9, va='top')
         x.legend(loc='lower left')
-    ax[0].set(ylabel='PSD [nm$^2$/Hz]', title='Turbulence')
-    ax[1].set_title('Aliasing and noise')
-    N = [noise0(40, p)[j] / FS for p in (1e5, 1e4, 1e3)]
-    for v, p in zip(N, (1e5, 1e4, 1e3)):
-        ax[1].axhline(v, color=GREY, lw=1.1)
-        ax[1].text(0.115, v * 1.25, flux_tex(p), color=GREY, fontsize=9, va='bottom')
+    ax[0].set(ylabel='PSD [nm$^2$/Hz]', title='Turbulence, KL 41')
+    ax[1].set_title('Aliasing and noise, KL 41')
+    N = [noise0(40, p * SUB)[j] / FS for p in (1, 2, 4)]
+    for v in N:
+        ax[1].plot([0.1, FS / 2], [v, v], color=GREY, lw=1.1)
+    ax[1].plot([], [], color=GREY, lw=1.1, label='noise')
+    ax[1].legend(loc='lower left', ncol=2)
 
-    def arrow(x, xy, d, text, c='k', ha='left', off=(0.012, 0)):
-        L = {'up': (0, 0.17), 'down': (0, -0.17), 'right': (0.17 * 917 / 2368 * 2 * 0.8, 0)}[d]
-        x.annotate('', (xy[0] + L[0], xy[1] + L[1]), xy, xycoords='axes fraction', textcoords='axes fraction',
-                   arrowprops=dict(arrowstyle='-|>,head_width=0.18,head_length=0.4', lw=0.9, color=c, shrinkA=0, shrinkB=0))
-        x.text(xy[0] + L[0] / 2 + off[0], xy[1] + L[1] / 2 + off[1], text, transform=x.transAxes, color=c, ha=ha, va='center', fontsize=10)
-    yf = lambda v: (np.log10(v) + 10) / 13
-    xf = lambda v: np.log10(v / 0.1) / np.log10(5000)
-    arrow(ax[0], (0.25, yf(pp[0]) - 0.03), 'up', 'seeing', off=(0.015, 0.06))
-    arrow(ax[0], (xf(60), 0.52), 'right', 'wind', ha='center', off=(0, 0.04))
-    arrow(ax[1], (0.25, yf(aa[0]) - 0.06), 'up', 'seeing')
-    arrow(ax[1], (xf(60), yf(np.interp(60, nu, aa)) - 0.05), 'right', 'wind', ha='center', off=(0.02, 0.04))
-    arrow(ax[1], (0.46, yf(N[2]) + 0.01), 'down', 'flux')
-    arrow(ax[1], (0.62, yf(N[0]) + 0.02), 'up', 'RON')
-    for y in (yf(aa[0]) - 0.06, yf(N[0]) + 0.02):
-        arrow(ax[1], (0.8 if y > yf(aa[0]) else 0.44, y), 'up', '1/OG$^2$', c=PLUM)
+    def arr(x, p0, p1, text, c='k', tx=None, ha='left', va='center'):
+        x.annotate('', p1, p0, arrowprops=dict(arrowstyle='-|>,head_width=0.18,head_length=0.4', lw=0.9, color=c,
+                                                shrinkA=0, shrinkB=0))
+        if tx is None:
+            tx = (np.sqrt(p0[0] * p1[0]) * 1.12, np.sqrt(p0[1] * p1[1]))
+        x.text(*tx, text, color=c, ha=ha, va=va, fontsize=10)
+
+    def cross(S, y):                    # first frequency (above 2 Hz) where S drops below y
+        i = np.flatnonzero((nu > 2) & (S < y))[0]
+        return nu[i]
+    # seeing: vertical, crossing the three curves (label above the head; aliasing panel: below the tail)
+    x0 = 0.25
+    for x, S, up in ((ax[0], pp, True), (ax[1], aa, False)):
+        v0 = np.interp(x0, nu, S)
+        arr(x, (x0, v0 / 4), (x0, v0 * k0 * 2), 'seeing', ha='center', va='bottom' if up else 'top',
+            tx=(x0, v0 * k0 * 2.6) if up else (x0, v0 / 5))
+    # wind: horizontal, from before the nominal to after the 2V curve; label after the head
+    for x, S, y in ((ax[0], pp, 1e-4), (ax[1], aa, 2e-6)):
+        xa, xb = cross(S, y), cross(fast(S), y)
+        arr(x, (xa / 1.6, y), (xb * 1.6, y), 'wind', tx=(xb * 1.9, y), ha='left')
+    v1 = np.interp(1.2, nu, aa)
+    arr(ax[1], (1.5, v1 / 4), (1.5, v1 * k0 * 2), '1/OG$^2$', c=MP, tx=(1.5, v1 / 5), ha='center', va='top')
+    top, bot = max(N), min(N)
+    arr(ax[1], (5.0, top * 3), (5.0, bot / 3), 'flux', tx=(5.0, top * 4), ha='center', va='bottom')
+    arr(ax[1], (20.0, bot / 3), (20.0, top * 3), 'RON', tx=(20.0, top * 4), ha='center', va='bottom')
+    arr(ax[1], (150.0, bot / 3), (150.0, top * 3), '1/OG$^2$', c=MP, tx=(150.0, top * 4), ha='center', va='bottom')
     save(f, 's13_fig')
 
 
@@ -348,19 +376,17 @@ def fig_s14():
     noll = rad * np.sqrt(0.2944 * N ** (-np.sqrt(3) / 2) * (a['D'] / a['r0']) ** (5 / 3))
     i = NM[40] - 10
     print(f'fitting at {NM[40]}: KL {kl[i]:.1f}, ASM {asm[i]:.1f}, Noll {noll[i]:.1f} nm; obstruction {np.sqrt(o2):.3f}')
-    f, ax = fig_ax(1318, 842)
-    ax.loglog(N, kl, 'k', lw=1.8, label='KL covariance')
-    ax.loglog(N, asm, color=TEAL, label='ASM')
-    ax.loglog(N, noll, '--', color=ORANGE, label='Noll, J = N')
-    ax.axvline(NM[40], color=GREY, lw=0.8, ls=':')
-    ax.text(340, kl[0] * 0.95, str(NM[40]), color=GREY, ha='right')
+    f, ax = fig_mm(64, 40)
+    ax.loglog(N, kl, color=MB, lw=1.8, label='KL covariance')
+    ax.loglog(N, asm, color=MO, label='ASM')
+    ax.loglog(N, noll, '--', color=MY, label='Noll, J = N')
     ax.set(xlabel='Number of corrected modes N', ylabel='$\\sigma_{fit}$ [nm rms]', xlim=(10, 443))
     t = [50, 100, 200, 300]
     ax.set_yticks(t, [str(x) for x in t])
     ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.legend(loc='lower left')
     save(f, 's14_fig1')
-    f, ax = fig_ax(1696, 1075, 3, 5)
+    f, ax = fig_mm(76, 50, 3, 5)
     for x, j in zip(ax.ravel(), (1, 2, 3, 4, 5, 25, 50, 75, 100, 125, 150, 200, 250, 300, 350)):
         g = np.full(mask.shape, np.nan)
         g[mask] = modes[j - 1]
@@ -372,29 +398,36 @@ def fig_s14():
 
 
 def fig_s15():
-    f, ax = fig_ax(1418, 892)
-    for p, c in zip((1e6, 1e5, 1e4, 1e3), SEQ):
-        for n, ls in ((40, '-'), (20, ':')):
+    f, ax = fig_mm(84, 50)
+    hs = []
+    for p, c in zip(SUB * np.array([1e3, 1e2, 1e1, 1.0]), SEQ):
+        for n, ls, lw in ((40, '-', 1.1), (20, (0, (4, 2)), 1.0), (10, ':', 1.4)):
             s = noise0(n, p)
-            ax.loglog(np.arange(1, len(s) + 1), s, ls, color=c, lw=1)
-        ax.text(1.1, noise0(40, p)[0] * 1.25, flux_tex(p), color=c, fontsize=9.5)
-    ax.plot([], [], 'k-', label='40×40, 350 modes')
-    ax.plot([], [], 'k:', label='20×20, 220 modes')
+            ax.loglog(np.arange(1, len(s) + 1), s, ls=ls, color=c, lw=lw)
+        hs.append(matplotlib.patches.Patch(color=c, label=f'{p / SUB:.0f}'))
+    hw = [ax.plot([], [], color='#444444', ls=ls, lw=lw, label=f'{n}×{n}, {NM[n]} modes')[0]
+          for n, ls, lw in ((40, '-', 1.1), (20, (0, (4, 2)), 1.0), (10, ':', 1.4))]
     ax.set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Noise per mode: RON 0.4 e$^-$', xlim=(1, NM[40]))
-    ax.set_ylim(top=noise0(40, 1e3)[0] * 12)
-    ax.legend(loc='upper right', ncol=2)
+    l1 = ax.legend(handles=hs, title='phot/ms/subap', loc='upper left', bbox_to_anchor=(1.01, 1.0), handlelength=1.0)
+    ax.add_artist(l1)
+    ax.legend(handles=hw, loc='lower left', bbox_to_anchor=(1.01, 0.0), fontsize=8.5, handlelength=2.2)
     save(f, 's15_fig')
-    print('flux per valid pixel at 1e5 phot/ms:', [round(1e5 * inpupil(n) / npix(n), 1) for n in (40, 20)])
+    print('flux per valid pixel at 100 phot/ms/subap:', [round(100 * SUB * inpupil(n) / npix(n), 1) for n in (40, 20, 10)])
 
 
 def fig_s16():
     sp = spectra()
-    f, ax = fig_ax(2368, 767, 1, 2)
-    for n, c in ((40, NAVY), (20, ORANGE)):
-        ax[0].loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1, label=f'{n}×{n}, {NM[n]} modes')
+    f, ax = fig_mm(120, 45, 1, 2)
+    f.get_layout_engine().set(wspace=0.08)
+    for nm_, ls in ((220, (0, (5, 2))), (54, (0, (2, 1.5)))):
+        v = cal('aliasing', f'pyr{RMOD:.1f}_40x40_{nm_}modes_s{SEE:.1f}_aliasing.fits') ** 2
+        ax[0].loglog(np.arange(1, nm_ + 1), v, ls=ls, color=GREY, lw=1)
+        print(f'aliasing 40x40, {nm_} modes: {np.sqrt(v.sum()):.1f} nm')
+    for n, c in ((40, NAVY), (20, ORANGE), (10, PLUM)):
+        ax[0].loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1.1, label=f'{n}×{n}, {NM[n]} modes')
         print(f'aliasing {n}x{n}: {np.sqrt(alias_var(n).sum()):.1f} nm')
-    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Variance per mode', xlim=(1, NM[40]), ylim=(8e-3, 60))
-    ax[0].legend(loc='upper right')
+    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Variance per mode', xlim=(1, NM[40]), ylim=(8e-3, 2e4))
+    ax[0].legend(loc='upper right', ncol=2, fontsize=8.5, columnspacing=1.0)
     d = design(40, PHI['mid'])
     ntf = bk.n((d['F'] * d['loop'].Pd).abs() ** 2)
     w = bk.n(d['loop'].w) * FS
@@ -418,25 +451,25 @@ def fig_s16():
             ax[1].plot(m.nu, m.S['aa'][j - 1] * alias_var(n)[j - 1] / m.var('aa')[j - 1], '--', color=c, lw=1.5, label=f'KL {j}')
     ax[1].plot([], [], color=GREY, lw=0.8, label='E2E')
     ax[1].plot([], [], '--', color=GREY, lw=1.5, label='analytical')
-    psd_axes(ax[1], 'PSD [nm$^2$/Hz]', yl=(1e-7, 1e-1))
+    psd_axes(ax[1], 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e-1))
     ax[1].set_title('Temporal spectra, 40×40')
     ax[1].legend(loc='lower left', ncol=2, fontsize=9)
     save(f, 's16_fig')
 
 
 def fig_s23():
-    f, ax = fig_ax(850, 681)
+    f, ax = fig_mm(47, 38)
     see = (1.0, 1.5, 2.0)
     for rm, c in zip(range(6), plt.cm.viridis(np.linspace(0, 0.9, 6))):
         v = [100 * inpupil(40, s, rm) for s in see]
-        ax.plot(see, v, '-o', ms=3, color=c)
-        ax.text(2.04, v[-1] + {5: 6, 4: 2, 3: -1.2, 2: -2.6}.get(rm, 0), f'{rm} λ/D', color=c, va='center', fontsize=9)
+        ax.plot(see, v, '-o', ms=3, color=c, label=f'{rm} λ/D')
         print(f'in-pupil rMod {rm}:', np.round(v, 1))
-    ax.set(xlabel='Seeing [arcsec]', ylabel='In-pupil flux [%]', ylim=(0, 105), xlim=(0.9, 2.45), xticks=see)
+    ax.set(xlabel='Seeing [arcsec]', ylabel='In-pupil flux [%]', ylim=(0, 105), xlim=(0.9, 2.1), xticks=see)
+    ax.legend(title='$r_{mod}$', loc='lower right', ncol=2, fontsize=8, title_fontsize=8, columnspacing=0.8, handlelength=1.2)
     save(f, 's23_Picture4')
     for rm, nm in ((0, 's23_Picture6'), (5, 's23_Picture8')):
         fr = cal('aliasing', tag(40, SEE, rm) + '_frame_null.fits')
-        f, ax = fig_ax(850, 716)
+        f, ax = fig_mm(44, 38)
         im = ax.imshow(fr / fr.sum() * npix(40), cmap='magma', origin='lower', vmin=0)
         ax.set_title(f'{100 * inpupil(40, SEE, rm):.0f}% in-pupil flux')
         ax.axis('off')
@@ -450,8 +483,8 @@ def _cond():
 
 
 def _vary(ax, nu, base, curves, title, first):
-    ax.plot(nu, base, 'k', lw=1.8, label='phase, frozen flow')
-    for (S, lab), c in zip(curves, SEQ):
+    ax.plot(nu, base, color=MB, lw=1.8, label='phase, frozen flow')
+    for (S, lab), c in zip(curves, (MO, MY, MP)):
         ax.plot(nu, S, color=c, label=lab)
     psd_axes(ax, 'PSD [1/Hz] (nominal variance = 1)' if first else None, xl=(0.1, 1000), yl=(1e-9, 1e1))
     ax.set_title(title)
@@ -490,60 +523,185 @@ def fig_s39():
     base = diag(m, layers(c, v, th), nu)[0, 0, 0].real / var
     dome = lambda w: diag(m, layers([*c, w], [*v, 0.5], [*th, 0.0], L0=[25.0] * len(c) + [0.57]), nu)[0, 0, 0].real / var
     sc = lambda lam, fn: diag(m, {**layers(c, v, th, h), 'lam': lam}, nu, fn)[0, 0, 0].real / var
-    f, ax = fig_ax(2440, 792, 1, 2, sharey=True)
-    _vary(ax[0], nu, base, [(dome(w), f'+{100 * w:.0f}% at 0.5 m/s') for w in (0.1, 0.3, 0.6)], 'Dome seeing', True)
+    f, ax = fig_ax(2440, 792, 1, 3, sharey=True)
+    rng, nd = np.random.default_rng(3), 20
+    Sd = [diag(m, layers(c, v, rng.uniform(-180, 180, len(th))), nu)[0, 0, 0].real / var for _ in range(nd)]
+    _vary(ax[0], nu, base, [], 'Wind directions', True)
+    ax[0].fill_between(nu, np.min(Sd, 0), np.max(Sd, 0), color=MO, alpha=0.35, lw=0, label=f'{nd} draws (min–max)')
+    ax[0].legend(loc='lower left', fontsize=8.5)
+    _vary(ax[1], nu, base, [(dome(w), f'+{100 * w:.0f}% at 0.5 m/s') for w in (0.1, 0.3, 0.6)], 'Dome seeing', False)
     L = ((500, '500 nm'), (750, '750 nm'), (1000, '1 μm'))
-    _vary(ax[1], nu, base, [(sc(l, torch.cos), f'λ = {t}') for l, t in L], 'Scintillation: phase (solid), log-amplitude χ (dashed)', False)
-    for (l, _), col in zip(L, SEQ):
-        ax[1].plot(nu, sc(l, torch.sin), '--', color=col)
+    _vary(ax[2], nu, base, [(sc(l, torch.cos), f'λ = {t}') for l, t in L], 'Scintillation: phase (—), χ (- -)', False)
+    Sc = [(sc(l, torch.cos), sc(l, torch.sin)) for l, _ in L]
+    for (p_, x_), col in zip(Sc, (MO, MY, MP)):
+        ax[2].plot(nu, x_, '--', color=col)
+    ax[0].set_ylim(1e-12, 1e1)
+    # small inset zoom on the high frequencies, where scintillation and phase differ
+    z, hf = ax[2].inset_axes([0.505, 0.11, 0.26, 0.29]), (nu >= 300) & (nu <= 450)
+    z.loglog(nu[hf], base[hf], color=MB, lw=1.2)
+    for (p_, x_), col in zip(Sc, (MO, MY, MP)):
+        z.loglog(nu[hf], p_[hf], color=col, lw=0.9)
+        z.loglog(nu[hf], x_[hf], '--', color=col, lw=0.9)
+    z.set_xlim(300, 450)
+    z.set_xticks([300, 450], ['300', '450'])
+    z.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    z.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    z.tick_params(labelsize=6.5, length=2, pad=1, labelleft=False)
+    z.set_title('300–450 Hz', fontsize=7, pad=2)
+    ax[2].indicate_inset_zoom(z, edgecolor='#444444', alpha=0.7)
+    hh, ll = ax[2].get_legend_handles_labels()
+    ax[2].legend(hh[1:], ll[1:], loc='lower left', fontsize=8)
+    ax[0].legend(loc='lower left', fontsize=8)
+    ax[1].legend(loc='lower left', fontsize=8)
     save(f, 's39_fig')
+
+
+# ------------------------------------------------------------------------------------------------ error-budget build-up popups
+POP = dict(kl=(80, 41), fit=(80, 41), dist=(80, 41), e2e=(80, 41), noise=(80, 34), alias=(80, 32), og=(80, 44))   # mm on the slide
+
+
+def _kl_maps(fig, js):
+    modes, mask = basis()
+    ax = fig.subplots(2, 2)
+    for x, j in zip(ax.ravel(), js):
+        g = np.full(mask.shape, np.nan)
+        g[mask] = modes[j - 1]
+        v = np.nanpercentile(np.abs(g), 99.5)
+        x.imshow(g, cmap='RdBu_r', vmin=-v, vmax=v, origin='lower')
+        x.set_title(f'KL {j}', fontsize=9, pad=1)
+        x.axis('off')
+
+
+def fig_eb_pop():
+    """Popups of the 'Error budget, Arcetri style' build-up (one per step), sized by POP."""
+    sp = spectra()
+    j = np.arange(1, NM[40] + 1)
+    # KL covariance: variance per mode + a few modes
+    f = plt.figure(figsize=(POP['kl'][0] / 25.4 * PPI / 300, POP['kl'][1] / 25.4 * PPI / 300))
+    sl, sr = f.subfigures(1, 2, width_ratios=(1.45, 1))
+    ax = sl.subplots()
+    ax.loglog(j, sp.var('pp')[:NM[40]], color=MB, lw=1.6)
+    ax.set(xlabel='KL mode j', ylabel='$\\sigma^2_{\\phi,j}$ [nm$^2$]', title='Turbulence variance per KL mode', xlim=(1, NM[40]))
+    _kl_maps(sr, (1, 5, 41, 301))
+    save(f, 'eb_kl')
+    # fitting
+    v = fitting_variance()
+    N = np.arange(1, len(v) + 1)
+    f, ax = fig_mm(*POP['fit'])
+    ax.loglog(N, np.sqrt(v), color=MB, lw=1.6)
+    n0 = NM[40]
+    ax.plot(n0, np.sqrt(v[n0 - 1]), 'o', color=MO, ms=5)
+    ax.annotate(f'N = {n0}: {np.sqrt(v[n0 - 1]):.0f} nm', (n0, np.sqrt(v[n0 - 1])), xytext=(-20, 32),
+                textcoords='offset points', ha='right', color=MO, arrowprops=dict(arrowstyle='-', color=MO, lw=0.7))
+    ax.set(xlabel='Number of corrected KL modes N', ylabel='$\\sigma_{fit}$ [nm rms]', title='Fitting error, 1.5″', xlim=(1, len(v)))
+    ax.set_yticks([50, 100, 200, 500], ['50', '100', '200', '500'])
+    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    save(f, 'eb_fit')
+    # disturbance spectra (tip with the illustrative vibrations)
+    f, ax = fig_mm(*POP['dist'])
+    nu = sp.nu
+    vib = sum(var * 2 * z * f0 ** 3 / np.pi / ((f0 ** 2 - nu ** 2) ** 2 + (2 * z * f0 * nu) ** 2) for (_, f0, z, var) in VIB)
+    ax.plot(nu, sp.S['pp'][0].real + vib, color=MB, lw=1.4, label='KL 1 (tip) + vibrations')
+    for jj, c in zip((5, 41, 301), (MO, MY, MP)):
+        ax.plot(nu, sp.S['pp'][jj - 1].real, color=c, label=f'KL {jj}')
+    psd_axes(ax, 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e6))
+    ax.set_title('Temporal spectra, 1.5″')
+    ax.legend(loc='lower left', fontsize=8.5)
+    save(f, 'eb_dist')
+    # E2E: pyramid reference frame (I, throughput) and calibrated aliasing variance per mode
+    f = plt.figure(figsize=(POP['e2e'][0] / 25.4 * PPI / 300, POP['e2e'][1] / 25.4 * PPI / 300))
+    sl, sr = f.subfigures(1, 2, width_ratios=(1, 1.5))
+    ax = sl.subplots()
+    fr = cal('aliasing', tag(40) + '_frame_null.fits')
+    ax.imshow(fr / fr.max(), cmap='magma', origin='lower', vmin=0, vmax=1)
+    ax.set_title(f'Pyramid frame, 40×40\nin-pupil flux {100 * inpupil(40):.0f} %', fontsize=10, pad=2)
+    ax.axis('off')
+    ax = sr.subplots()
+    for n, c in ((40, MB), (20, MO), (10, MP)):
+        ax.loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1.1, label=f'{n}×{n}')
+    ax.set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Aliasing variance per mode', xlim=(1, NM[40]))
+    ax.legend(loc='upper right', fontsize=8.5)
+    save(f, 'eb_e2e')
+    # noise
+    f, ax = fig_mm(*POP['noise'])
+    for p, c in zip(SUB * np.array([1e3, 1e2, 1e1, 1.0]), SEQ):
+        ax.loglog(j, noise0(40, p), color=c, label=f'{p / SUB:.0f}')
+    ax.set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Noise per mode, 40×40', xlim=(1, NM[40]))
+    ax.legend(title='phot/ms/subap', loc='center left', bbox_to_anchor=(1.0, 0.5), handlelength=1.2)
+    save(f, 'eb_noise')
+    # aliasing spectra (analytical, calibrated power): a low- and a high-order mode, three samplings
+    f, ax = fig_mm(*POP['alias'], 1, 2, sharey=True)
+    for x, jj, t in ((ax[0], 2, 'KL 2 (tilt)'), (ax[1], 50, 'KL 50')):
+        for n, c in ((40, MB), (20, MO), (10, MP)):
+            m = spectra(n)
+            x.plot(m.nu, m.S['aa'][jj - 1].real * alias_var(n)[jj - 1] / m.var('aa')[jj - 1], color=c, label=f'{n}×{n}')
+        psd_axes(x, 'PSD [nm$^2$/Hz]' if jj == 2 else None, yl=(1e-6, 1e2))
+        x.set_title(f'Aliasing, {t}', pad=2)
+    ax[0].legend(loc='lower left', fontsize=8.5)
+    save(f, 'eb_alias')
+    # optical gains
+    see = (1.0, 1.5, 2.0)
+    f, ax = fig_mm(*POP['og'])
+    for s_, c in zip(see, (MB, MO, MP)):
+        for i, l in enumerate(LEVELS):
+            ax.plot(j, fits.getdata(og_file(40, s_, l)), color=c, lw=1, alpha=0.4 + 0.2 * i, label=f'{s_:g}″' if i == 3 else None)
+    ax.set(xlabel='KL mode', ylabel='Optical gain', title='OG = diag(R · IM$_{PC}$)', xlim=(1, NM[40]))
+    ax.legend(title='seeing (darker: larger residual)', ncol=3, loc='lower right')
+    save(f, 'eb_og')
 
 
 # ------------------------------------------------------------------------------------------------ optical gains
 def fig_og():
     see = (1.0, 1.5, 2.0)
     G = {(s, l): fits.getdata(og_file(40, s, l)) for s in see for l in LEVELS}
-    M = fits.getdata(f'{CAL}/rec/pyr{RMOD:.1f}_40x40_{NM[40]}modes.fits', 1) @ fits.getdata(og_file(40, SEE, LEVELS[0], 'simpc'))
+    M = fits.getdata(f'{CAL}/rec/pyr{RMOD:.1f}_40x40_{NM[40]}modes.fits', 1) @ fits.getdata(og_file(40, SEE, LEVELS[3], 'simpc'))
     j = np.arange(1, NM[40] + 1)
-    f, ax = fig_ax(2225, 827, 1, 2, width_ratios=(1.6, 1))
+    f, ax = fig_mm(135, 53, 1, 2, width_ratios=(1.6, 1))
     for s, c in zip(see, (TEAL, PLUM, ORANGE)):
         for i, l in enumerate(LEVELS):
             ax[0].plot(j, G[s, l], color=c, lw=1, alpha=0.4 + 0.2 * i, label=f'{s:g}″' if i == 3 else None)
     ax[0].set(xlabel='KL mode', ylabel='Optical gain', title='OG = diag(R · IM$_{PC}$)')
     ax[0].legend(title='seeing (darker: larger residual)', ncol=3, loc='lower right')
-    im = ax[1].imshow(np.log10(np.abs(M) + 1e-12), cmap='magma', vmin=-3, vmax=0, extent=(1, NM[40], NM[40], 1))
-    ax[1].set(xlabel='mode', ylabel='mode', title='log$_{10}$ |R · IM$_{PC}$|, 1.5″')
+    im = ax[1].imshow(np.log10(np.abs(M) + 1e-12), cmap='magma', vmin=-4, vmax=0, extent=(1, NM[40], NM[40], 1))
+    ax[1].set(xlabel='mode', ylabel='mode', title=f'log$_{{10}}$ |R · IM$_{{PC}}$|, 1.5″, {np.sqrt(og_table(40)[0][-1]):.0f} nm residual')
     ax[1].grid(False)
     f.colorbar(im, ax=ax[1], shrink=0.9)
     save(f, 's17_fig')
     # thumbnail: 5-pixel maxima keep the diagonal and the crosstalk visible at 6 mm
     T = np.log10(np.abs(M)[:350, :350].reshape(70, 5, 70, 5).max((1, 3)))
-    plt.imsave(f'{OUT}/img/s09_Picture65.png', np.kron(T, np.ones((5, 5))), cmap='magma', vmin=-2.5, vmax=0)
+    plt.imsave(f'{DECK}/img/s09_Picture65.png', np.kron(T, np.ones((5, 5))), cmap='magma', vmin=-2.5, vmax=0)
     K = list(G)
     Y = np.array([G[k] for k in K])
     mu = Y.mean(0)
     U, s, Vt = np.linalg.svd(Y - mu, full_matrices=False)
-    i = (79, 299)                   # KL 80 and 300; probe errors amplified by 2.2 at most
+    i = (79, 299)                   # KL 80 and 300
+    W = (np.linalg.inv(Vt[:2][:, i]) @ Vt[:2]).T          # OG^ - mean = W (OG_p - mean_p)
+    amp = np.linalg.norm(W, axis=1)  # error on mode j per unit independent probe error
+    print(f'probe-error amplification: max {amp.max():.2f} (KL {amp.argmax() + 1}), rms {np.sqrt(np.mean(amp ** 2)):.2f}')
 
     def loo(k):
         Z = np.delete(Y, k, 0)
         m, B = Z.mean(0), np.linalg.svd(Z - Z.mean(0), full_matrices=False)[2][:2]
         return m + np.linalg.solve(B[:, i].T, (Y[k] - m)[list(i)]) @ B
     err = [np.abs(loo(k) - Y[k]).max() for k in range(len(Y))]
-    f, ax = fig_ax(2388, 741, 1, 3)
+    f, ax = fig_mm(136, 46, 1, 3)
     ax[0].bar(np.arange(1, 9), (s ** 2 / np.sum(s ** 2))[:8], color=NAVY, width=0.7)
-    ax[0].set(yscale='log', xticks=(1, 2, 4, 6, 8), xlabel='component', ylabel='variance fraction', title='SVD of the OG stack')
-    ax[1].plot(j, mu, 'k', label='mean OG')
-    sg = -np.sign(Vt[:2].sum(1))
-    for q, c, a in ((0, TEAL, 1), (1, ORANGE, 3)):
-        ax[1].plot(j, mu + a * sg[q] * Vt[q] * s[q] / np.sqrt(len(Y)), color=c, label=f'mean + {"3 " if a > 1 else ""}$u_{q + 1}$')
+    ax[0].set(yscale='log', xticks=(1, 2, 4, 6, 8), xlabel='component k', ylabel='$s_k^2\\,/\\sum_i s_i^2$', title='Variance fraction')
+    sg = np.sign(Vt[:2].sum(1))
+    ax[1].plot(j, mu - mu.mean(), color=MB, lw=1.4, label='$\\overline{\\mathbf{OG}}$')
+    for q, c in ((0, MO), (1, MY)):
+        y = sg[q] * Vt[q] * s[q]
+        ax[1].plot(j, y - y.mean(), color=c, label=f'$s_{q + 1} \\mathbf{{v}}_{q + 1}$')
+    ax[1].axhline(0, color='#444444', lw=0.6)
     ax[1].set(xlabel='KL mode', title='Mean and first two components')
-    ax[1].legend()
+    ax[1].set_ylim(top=ax[1].get_ylim()[1] + 0.045)
+    ax[1].legend(loc='upper right', ncol=3, columnspacing=0.8, handlelength=1.2)
     for k, c in ((K.index((1.0, LEVELS[0])), NAVY), (K.index((2.0, LEVELS[3])), ORANGE)):
         ax[2].plot(j, Y[k], color=c, lw=3, alpha=0.35, label=f'true, {K[k][0]:g}″')
         ax[2].plot(j, loo(k), '--', color=c, lw=1, label='2-point rec.')
         ax[2].plot(j[list(i)], Y[k][list(i)], 'o', color=c, ms=5)
-    ax[2].set(xlabel='KL mode', title=f'Leave-one-out: max error {max(err):.3f}')
+    ax[2].set(xlabel='KL mode', ylabel='Optical gain', title='Two-probe reconstruction')
+    print(f'leave-one-out max error {max(err):.4f}')
     ax[2].legend(fontsize=8, loc='lower right', labelspacing=0.25)
     save(f, 's25_fig')
     x, og = og_table(40)
@@ -552,35 +710,28 @@ def fig_og():
 
 # ------------------------------------------------------------------------------------------------ loop
 def fig_fix():
-    """Fixed point OG <-> residual: loop residual out vs residual assumed for the OG, and the iterations from OG = 1."""
+    """Fixed point OG <-> residual: loop residual out vs residual assumed for the OG, and the OG curves from OG = 1."""
     def loop_rms(og, s, phi):
-        sp, k = spectra(), {}
+        sp = spectra()
         L = C.Loop(sp, FS, DELTA, alias_var=alias_var(40, s), og=og, noise=noise0(40, phi) / og ** 2, r0=sp.r0 * SEE / s)
         return float(np.sqrt(L.bound('siso')['J'].sum()))
-    f, ax = fig_ax(2368, 842, 1, 3)
-    x = np.array([20, 50, 100, 150, 200, 250])
-    ax[0].plot([0, 160], [0, 160], color=GREY, lw=0.8)
-    ax[0].text(62, 78, 'out = in', color=GREY, rotation=40, fontsize=9, ha='center')
+    lo = 1 * SUB
+    f, ax1 = fig_mm(92, 50)
+    xo, og_cal = og_table(40, 2.0)
     for s, c in ((1.0, TEAL), (1.5, PLUM), (2.0, ORANGE)):
-        for phi, ls in ((PHI['mid'], '-'), (1e3, '--')):
-            y = [loop_rms(og_of(40, v ** 2, s), s, phi) for v in x]
-            ax[0].plot(x, y, ls, color=c, label=f'{s:g}″' if ls == '-' else None)
+        for phi, ls in ((PHI['mid'], '-'), (lo, '--')):
             og, h = np.ones(NM[40]), []
             for it in range(6):
                 h.append(loop_rms(og, s, phi))
-                if s == 2.0 and phi == 1e3 and it < 3:
-                    ax[2].plot(np.arange(1, NM[40] + 1), og, lw=1.2, color=plt.cm.viridis(it / 2.6), label=f'iteration {it}')
+                if s == 2.0 and phi == lo and it < 3:
+                    ax1.plot(np.arange(1, NM[40] + 1), og, lw=1.4, color=plt.cm.viridis(it / 2.6), label=f'iteration {it}', zorder=3)
                 og = og_of(40, h[-1] ** 2, s)
-            ax[0].plot(h[-1], h[-1], 'o', color=c, ms=5)
-            ax[1].semilogy(range(1, 6), np.maximum(np.abs(np.diff(h)) / h[-1], 1e-9), ls, marker='o', ms=3.5, color=c)
-            print(f'fixed point {s}", {phi:.0e}: residual per iteration', np.round(h, 2), 'mean OG', round(float(og.mean()), 3))
-    ax[0].plot([], [], 'k-', label=flux_tex(PHI['mid']))
-    ax[0].plot([], [], 'k--', label=flux_tex(1e3))
-    ax[0].set(xlabel='Residual assumed for the OG [nm]', ylabel='Loop residual obtained [nm]', xlim=(0, 260), ylim=(0, 290), title='Where the two agree')
-    ax[0].legend(fontsize=8, loc='upper left', labelspacing=0.2, borderaxespad=0.2)
-    ax[1].set(xlabel='Iteration', ylabel='Relative change of the residual', title='Convergence', xticks=range(1, 6), ylim=(1e-8, 1))
-    ax[2].set(xlabel='KL mode', ylabel='Optical gain', title='2″, ' + flux_tex(1e3))
-    ax[2].legend(fontsize=8.5, loc='upper right', bbox_to_anchor=(1, 0.93))
+            print(f'fixed point {s}", {phi / SUB:g} phot/ms/subap: residual per iteration', np.round(h, 2), 'mean OG', round(float(og.mean()), 3))
+    for k, (r, g) in enumerate(zip(np.sqrt(xo), og_cal)):
+        ax1.plot(np.arange(1, NM[40] + 1), g, color=GREY, lw=0.7, alpha=0.8, zorder=1,
+                 label=f'calibrated: {np.sqrt(xo[0]):.0f}–{np.sqrt(xo[-1]):.0f} nm in-band' if k == 0 else None)
+    ax1.set(xlabel='KL mode', ylabel='Optical gain', title='2″, ' + flux_tex(lo), xlim=(1, NM[40]))
+    ax1.legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, 0.97), ncol=2, columnspacing=1.0)
     save(f, 's17_fix')
 
 
@@ -614,11 +765,13 @@ def iir6(loop, c2):
     v0, num, den = float(loop.var_phi[0]), np.atleast_1d(np.asarray(loop.num, float)), np.atleast_1d(np.asarray(loop.den, float))
     print('iir6 check, numpy vs Loop.cost:', np.exp(cost(np.concatenate([c2.b[0][:3], c2.a[0][1:3], np.zeros(4)]))), c2.J[0])
     best = None
-    for g in (0.003, 0.01, 0.03):
-        for sgn in (1, -1):
-            x = np.concatenate([c2.b[0][:3], c2.a[0][1:3], np.tile([sgn * g, -sgn * g], len(D))])
-            for _ in range(3):
-                r = minimize(cost, x, method='Nelder-Mead', options=dict(maxiter=3000, maxfev=3000, xatol=1e-9, fatol=1e-8, adaptive=True))
+    import itertools
+    per_line = [(sg * g, sg2) for g in (0.003, 0.03, 0.3) for sg in (1, -1) for sg2 in (1, -1)]
+    for combo in itertools.product(per_line, repeat=len(D)):
+        if True:
+            x = np.concatenate([c2.b[0][:3], c2.a[0][1:3], np.concatenate([[g, -sg2 * g] for g, sg2 in combo])])
+            for _ in range(2):
+                r = minimize(cost, x, method='Nelder-Mead', options=dict(maxiter=2000, maxfev=2000, xatol=1e-9, fatol=1e-8, adaptive=True))
                 x = r.x
             if best is None or r.fun < best.fun:
                 best = r
@@ -627,47 +780,65 @@ def iir6(loop, c2):
     return c
 
 
-def _tip(vib, kinds, name, filt=None):
-    d, phi = design(40, PHI['mid']), PHI['mid']
+def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], note=None, record=True):
+    d = design(40, phi)
     og = d['og']
-    L = C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=noise0(40, phi) / og ** 2, modes=[0],
+    L = C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=noise0(40, phi) / og ** 2, modes=[j],
                vibrations=VIB if vib else None)
     if filt is None:
         b = L.bound('siso', return_filter=True)
         c2 = L.optimize('iir2')
-        filt = dict(leaky=L.optimize('leaky'), iir2=c2, wiener=b)
-        if vib:
+        filt = dict(leaky=L.optimize('leaky'), iir2=c2, iir3=L.optimize('iir3'), wiener=b)
+        if vib and record:              # record=False: plot only (no IIR6 search, table untouched)
             filt['iir6'] = iir6(L, c2)
-        print(f"tip, vib {vib}:", {k: round(float(x['J'][0] if k == 'wiener' else x.J[0]), 2) for k, x in filt.items()}, 'nm^2')
-    nu, f = spectra().nu, bk.n(L.w) * FS
-    pp = spectra().S['pp'][0]
-    fig, ax = fig_ax(2369, 842, 1, 2)
+        res = {k: float(x['J'][0] if k == 'wiener' else x.J[0]) for k, x in filt.items()}
+        print(f"mode {j + 1}, vib {vib}:", {k: round(v, 2) for k, v in res.items()}, 'nm^2')
+        import json
+        fj = f'{OUT}/ctrl_table.json'
+        if record:
+            tab = json.load(open(fj)) if os.path.exists(fj) else {}
+            tab[f'KL{j + 1}' + ('_vib' if vib else '') + f'_{phi / SUB:.0f}'] = res
+            json.dump(tab, open(fj, 'w'), indent=1)
+    sp = spectra()
+    nu, f = sp.nu, bk.n(L.w) * FS
+    pp = sp.S['pp'][j].real
+    fig, ax = fig_mm(134, 48, 1, 2)
     fine = np.geomspace(0.1, 500, 6000)
     turb = np.interp(fine, nu, pp)
     ax[0].fill_between(fine, turb, 1e-30, color='#D5D9DF', lw=0)
     if vib:
         v = bk.n(L._vib(bk.t(fine / FS)))[0] / FS
         ax[0].fill_between(fine, turb + v, turb, color=RED, alpha=0.45, lw=0)
-        for (_, f0, _, _), ha, dx in zip(VIB, ('right', 'left'), (0.9, 1.1)):
-            ax[0].text(f0 * dx, 1.5e7, f'{f0:.0f} Hz', color=RED, ha=ha)
-    al = spectra().S['aa'][0] * L.s[0]
+    al = sp.S['aa'][j].real * L.s[0]
     ax[1].fill_between(nu, al, 1e-30, color='#F6D9C5', lw=0)
-    ax[1].axhline(L.noise[0] / FS, color=GREY, ls=':')
-    ax[1].text(0.12, L.noise[0] / FS * 0.6, 'noise', color=GREY, va='top')
-    ax[1].text(0.12, al[3] * 0.3, 'aliasing', color=ORANGE, va='top')
-    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=(1e-6, 1e8))
-    psd_axes(ax[1], yl=(1e-8, 1e1))
+    ax[1].axhline(L.noise[0] / FS, color='#444444', ls=':', lw=1.2)
+    yl0 = (1e-6, 1e11) if j == 0 else (1e-9, 1e5)          # tip: headroom for the note (top right)
+    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=yl0)
+    psd_axes(ax[1], yl=(1e-8, 1e1) if j == 0 else (1e-9, 1e0))
+    tw = []
     for x, lab in zip(ax, ('|RTF|$^2$', '|NTF|$^2$')):
         y = x.twinx()
+        tw.append(y)
         for k in kinds:
             F = filt[k]['F'] if k == 'wiener' else transfer(L, filt[k])
             T = F * L.Pd if 'NTF' in lab else 1 - F * L.Pd
             y.loglog(f[1:], bk.n(T.abs() ** 2)[0, 1:], color=CTRL[k], ls='--' if k == 'wiener' else '-', label=NAME[k],
                      zorder=4 if k == 'wiener' else 3)
-        y.set(ylabel=lab, ylim=(1e-8, 1e2))
+        y.set(ylabel=lab, ylim=(1e-8, 1e5 if j == 0 and 'RTF' in lab else 1e2))
         y.grid(False)
-        if 'RTF' in lab:
-            y.legend(loc='lower left', ncol=4, columnspacing=0.8, handlelength=1.2, handletextpad=0.4, fontsize=9)
+    # one legend, right panel (left panel kept free for the vibration note)
+    hs = [matplotlib.lines.Line2D([], [], color=CTRL[k], ls='--' if k == 'wiener' else '-', label=NAME[k]) for k in kinds]
+    hs += [matplotlib.patches.Patch(color='#F6D9C5', label='aliasing'), matplotlib.lines.Line2D([], [], color='#444444', ls=':', lw=1.2, label='noise')]
+    y.legend(handles=hs, loc='lower left', ncol=3, columnspacing=0.8, handlelength=1.3, handletextpad=0.4, fontsize=9,
+             frameon=True, framealpha=0.9, edgecolor='none')
+    if note:
+        tw[0].text(0.03, 0.96, note, fontsize=9, va='top', ha='left', multialignment='left', linespacing=1.15, zorder=6,
+                   transform=ax[0].transAxes)
+        for f0 in [v_[1] for v_ in VIB]:
+            yp = np.interp(f0, fine, turb + v) * 1.5
+            tw[0].annotate('', (f0, yp), (0.40, 0.83), xycoords=ax[0].transData, textcoords=ax[0].transAxes, zorder=6,
+                           arrowprops=dict(arrowstyle='-|>,head_width=0.18,head_length=0.4', lw=0.9, color='#444444', alpha=0.45,
+                                           shrinkA=0, shrinkB=1))
     ax[0].set_title('Disturbance and rejection')
     ax[1].set_title('Aliasing, noise and NTF')
     save(fig, name)
@@ -675,9 +846,12 @@ def _tip(vib, kinds, name, filt=None):
 
 
 def fig_tip():
-    _tip(False, ('leaky', 'iir2', 'wiener'), 's27_fig')
-    fl = _tip(True, ('leaky', 'iir2', 'wiener'), 's28_fig_noiir6')
-    _tip(True, ('leaky', 'iir2', 'iir6', 'wiener'), 's28_fig', fl)
+    hi = PHI['hi']
+    _tip(False, ('leaky', 'iir2', 'wiener'), 's27_fig', phi=hi)
+    fl = _tip(True, ('leaky', 'iir2', 'wiener'), 's28_fig_noiir6', phi=hi,
+              note='low frequency line: +2 complex poles\nhigh frequency line: AVC')
+    _tip(True, ('leaky', 'iir2', 'iir6', 'wiener'), 's28_fig', fl, phi=hi)
+    _tip(False, ('leaky', 'iir2', 'wiener'), 's28_kl200', j=199)
 
 
 def _moments(Sp, Xi, N, n):
@@ -703,8 +877,8 @@ def fig_s43():
     n = np.unique(np.geomspace(1, 300, 28).astype(int))
     J = [fir_bound([[L.Sp[j]]], L.Xi[j], L.var_phi[j], L.N, int(k)) for k in n]
     f, ax = fig_ax(1267, 817)
-    ax.loglog(n, J, 'k-o', ms=3, label='optimal causal F of order n')
-    ax.axhline(d['J'][j], color='k', ls='--', label='Wiener bound (n → ∞)')
+    ax.loglog(n, J, '-o', color=MB, ms=3, label='optimal causal F of order n')
+    ax.axhline(d['J'][j], color=MB, ls='--', label='Wiener bound (n → ∞)')
     for k in ('iir2', 'leaky'):
         ax.axhline(L.optimize(k).J[j], color=CTRL[k], label=f'{NAME[k]} (optimised)')
     ax.set(xlabel='order n of F(z)', ylabel='$\\sigma^2_{loop}$ [nm$^2$]')
@@ -716,20 +890,38 @@ def fig_s43():
 def fig_s42():
     d, j = design(40, PHI['mid']), 40
     L = d['loop']
-    f, ax = fig_ax(1067, 1367, 2, 1)
+    f, ax = fig_mm(56, 70, 3, 1, height_ratios=(1.25, 1, 0.45))
     w = bk.n(L.w) * FS
-    ax[0].plot(w[1:], bk.n(L.Sp[j])[1:] / FS, color=NAVY, label='$S_p$: what the WFS sees')
-    ax[0].plot(w[1:], bk.n(L.Xi[j].abs())[1:] / FS, color=ORANGE, label='|Ξ|: what we want to predict')
+    ax[0].plot(w[1:], bk.n(L.Sp[j])[1:] / FS, color=MB, label='$S_p$: measured')
+    ax[0].plot(w[1:], bk.n(L.Xi[j].abs())[1:] / FS, color=MO, label='|Ξ|: to predict')
     psd_axes(ax[0], '[nm$^2$/Hz]')
     ax[0].set_title('Folded spectra (KL 41)')
     ax[0].legend(loc='lower left')
     k = bk.n(torch.fft.irfft(L.Xi[j].conj() / C._cep_min_phase(L.Sp[j:j + 1], L.N)[0].conj(), n=L.N)) ** 2
-    l = np.arange(-60, 61)
-    ax[1].bar(l[l < 0], k[l[l < 0]], color='#BFC4CB', width=0.8, label='anti-causal: lost')
-    ax[1].bar(l[l >= 0], k[l[l >= 0]], color=NAVY, width=0.8, label='causal: recovered')
-    ax[1].set(yscale='log', xlabel='lag l [frames]', ylabel='$|k_l|^2$ [nm$^2$]')
-    ax[1].set_ylim(1e-8, k[l].max() * 300)
-    ax[1].legend(loc='upper left')
+    var = float(L.var_phi[j])
+    l = np.arange(-15, 31)
+    kk = k[l] / var
+    ax[1].bar(l[l < 0], 100 * kk[l < 0], color='#BFC4CB', width=0.8, label='anti-causal: lost')
+    ax[1].bar(l[l >= 0], 100 * kk[l >= 0], color=MB, width=0.8, label='causal: used')
+    ax[1].axvline(-0.5, color='#444444', lw=0.8, ls='--')
+    ax[1].set(xlabel='lag l [frames]', ylabel='$|k_l|^2/\\sigma_\\phi^2$ [%]', xlim=(-15.5, 30.5))
+    ax[1].set_ylim(0, 100 * kk.max() * 1.45)
+    ax[1].legend(loc='upper right', handlelength=1.0, fontsize=8.5)
+    causal, allk = k[:L.N // 2].sum(), k.sum()
+    parts = [(100 * causal / var, MB, 'corrected'), (100 * (allk - causal) / var, '#BFC4CB', 'causality'),
+             (100 * (var - allk) / var, MO, 'noise')]
+    Jr = parts[1][0] + parts[2][0]
+    x0 = 0
+    for v_, c_, lab in parts[1:]:           # what is left: J* = causality + noise, in % of J*
+        ax[2].barh(0, 100 * v_ / Jr, left=x0, color=c_, height=0.5)
+        big = v_ / Jr > 0.3
+        ax[2].text(x0 + 50 * v_ / Jr if big else 100, 0.32, f'{lab} {100 * v_ / Jr:.0f}%', fontsize=8.5,
+                   ha='center' if big else 'right', va='bottom', color=c_ if not big else '#444444')
+        x0 += 100 * v_ / Jr
+    ax[2].set(xlim=(0, 100), ylim=(-0.35, 0.85), yticks=[], xlabel='share of J* [%]',
+              title=f'J* = {Jr:.2f}% of $\\sigma_\\phi^2$')
+    ax[2].grid(False)
+    print('s42: corrected / causality / noise [%]', [round(p_[0], 2) for p_ in parts], 'J*/var', 1 - causal / var, 'bound J/var', d['J'][j] / var)
     save(f, 's42_fig')
 
 
@@ -755,24 +947,22 @@ def all_modes(phi, kind, n=40, chunk=50):
 
 
 def fig_s32():
-    phis, j = np.logspace(3, 6.5, 8), np.arange(1, NM[40] + 1)
-    R = {k: [all_modes(p, k) for p in phis] for k in ('wiener', 'leaky', 'iir2')}
-    f, ax = fig_ax(2416, 817, 1, 2)
-    for p, c in zip((1e6, 1e5, 1e4), SEQ):
-        i = int(np.argmin(np.abs(phis / p - 1)))
-        for k, ls in (('leaky', '-'), ('iir2', '--')):
-            q = R[k][i] / R['wiener'][i]
-            ax[0].loglog(j, q, ls, color=c, lw=1)
-            print(f'{p:.0e} {k}: ratio to the bound, min {q.min():.3f} median {np.median(q):.2f} max {q.max():.2f}')
-        ax[0].plot([], [], color=c, label=flux_tex(p))
-    ax[0].plot([], [], 'k-', label='leaky')
-    ax[0].plot([], [], 'k--', label='IIR2')
-    ax[0].axhline(1, color='k', lw=0.8)
-    ax[0].set(xlabel='KL mode', ylabel='$\\sigma^2_{loop}$ / Wiener bound', xlim=(1, NM[40]))
-    ax[0].legend(ncol=2)
-    for k, m in (('wiener', 'o'), ('iir2', 's'), ('leaky', '^')):
-        ax[1].semilogx(phis, [np.sqrt(J.sum()) for J in R[k]], '-' + m, ms=4, color=CTRL[k], label=NAME[k])
-    ax[1].set(xlabel='Flux [detected phot/ms]', ylabel='$\\sigma_{loop}$ [nm rms]')
+    phis, j = PHIS, np.arange(1, NM[40] + 1)
+    kinds = ('wiener', 'iir3', 'iir2', 'leaky')
+    R = {k: [all_modes(p, k) for p in phis] for k in kinds}
+    f, ax = fig_mm(144, 56, 1, 2)
+    i = int(np.argmin(np.abs(phis / PHI['mid'] - 1)))
+    for k in kinds[::-1]:
+        ax[0].loglog(j, np.sqrt(R[k][i]), color=CTRL[k], lw=1.3 if k == 'wiener' else 0.9, ls='--' if k == 'wiener' else '-', label=NAME[k],
+                     zorder=4 if k == 'wiener' else 3)
+    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), title=flux_tex(PHI['mid']))
+    ax[0].set_yticks([1, 2, 3, 5, 10, 20], ['1', '2', '3', '5', '10', '20'])
+    ax[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax[0].legend(loc='upper right', ncol=2)
+    for k, m in (('wiener', 'o'), ('iir3', 'D'), ('iir2', 's'), ('leaky', '^')):
+        ax[1].semilogx(phis / SUB, [np.sqrt(J.sum()) for J in R[k]], '-' + m, ms=4, color=CTRL[k], label=NAME[k])
+        print(k, 'sigma_loop at', [round(p / SUB) for p in phis], np.round([np.sqrt(J.sum()) for J in R[k]], 1))
+    ax[1].set(xlabel='Flux [phot/ms/subap]', ylabel='$\\sigma_{loop}$ [nm rms]')
     ax[1].set_ylim(bottom=0)
     ax[1].legend()
     save(f, 's32_fig')
@@ -782,26 +972,38 @@ def fig_s29():
     d, j = design(40, PHI['lo']), 40
     L, og = d['loop'], d['og']
     r = np.array([0.5, 0.75, 1, 1.5, 2, 3, 5, 10])
-    J = []
+    J, J2 = [], []
     for x in r:
-        ns = L.noise.copy() / (1 + 1 / x ** 2)
-        J.append(C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=ns, modes=[j]).bound('siso')['J'][0])
-    f, ax = fig_ax(1216, 817)
+        for ns, out in ((L.noise.copy() / (1 + 1 / x ** 2), J), (L.noise.copy() * x ** 2, J2)):
+            out.append(C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=ns, modes=[j]).bound('siso')['J'][0])
+    f, ax = fig_mm(66, 44)
+    ax.semilogx(r, J2, '-o', ms=4, color=GREY, mfc='w', label='WFS 2 alone')
     ax.semilogx(r, J, '-o', ms=4, color=ORANGE, label='WFS 1 + WFS 2, fused')
     ax.axhline(d['J'][j], color=NAVY, label='WFS 1 alone')
     ax.set(xlabel='$\\sigma_2/\\sigma_1$', ylabel='$\\sigma^2_{loop}$ [nm$^2$] (Wiener)', title='KL 41, ' + flux_tex(PHI['lo']))
     ax.set_xticks([0.5, 1, 2, 5, 10], ['0.5', '1', '2', '5', '10'])
-    ax.legend(loc='lower right')
+    ax.set_ylim(top=2.2 * d['J'][j])
+    hh, ll = ax.get_legend_handles_labels()
+    order = [ll.index(k) for k in ('WFS 2 alone', 'WFS 1 alone')] + [i for i, k in enumerate(ll) if k not in ('WFS 2 alone', 'WFS 1 alone')]
+    ax.legend([hh[i] for i in order], [ll[i] for i in order], loc='upper left')
     save(f, 's29_fig')
 
 
 @lru_cache(None)
-def _cross(j=201):
-    """Aliasing spectra (40, 20, cross), Hz grid, unit-OG model rescaled to the simulated power (without 1/og^2)."""
+def _cross(n2, j=41):
+    """Aliasing spectra (40x40, n2 x n2, cross), Hz grid, unit-OG model rescaled to the simulated power (without 1/og^2).
+    10x10: in the combined system the 40x40 corrects modes 1-350, so its map is made blind to them too (*_dm350_* power)."""
     a, nu = A.atmosphere(A.YML, SEE), spectra().nu.astype(float)
-    S = diag(np.stack([aliasing_map(40, j), aliasing_map(20, j)]), a, nu, nch=2)[:, :, 0]
+    m2 = aliasing_map(n2, j)
+    if n2 == 10:
+        K = basis()[0][:NM[40]]
+        m2 = m2 - (m2 @ K.T / K.shape[1]) @ K
+        v2 = cal('aliasing', f'pyr{RMOD:.1f}_10x10_54modes_dm350_s{SEE:.1f}_aliasing.fits')[j - 1] ** 2
+    else:
+        v2 = alias_var(n2)[j - 1]
+    S = diag(np.stack([aliasing_map(40, j), m2]), a, nu, nch=2)[:, :, 0]
     dn = nu[1] - nu[0]
-    s = [alias_var(n)[j - 1] / ((2 * S[i, i].real.sum() - S[i, i, 0].real) * dn) for i, n in ((0, 40), (1, 20))]
+    s = [v / ((2 * S[i, i].real.sum() - S[i, i, 0].real) * dn) for i, v in ((0, alias_var(40)[j - 1]), (1, v2))]
     return nu, S[0, 0].real * s[0], S[1, 1].real * s[1], S[0, 1] * np.sqrt(s[0] * s[1])
 
 
@@ -816,63 +1018,35 @@ def _fold(nu, S, L):
 
 
 def fig_s30():
-    j, p = 201, PHI['lo']
-    nu, a1, a2, a12 = _cross(j)
-    o1, o2 = design(40, p)['og'][j - 1], design(20, p)['og'][j - 1]
-    S1, S2 = a1 / o1 ** 2 + noise0(40, p)[j - 1] / o1 ** 2 / FS, a2 / o2 ** 2 + noise0(20, p)[j - 1] / o2 ** 2 / FS
-    X = a12 / o1 / o2
-    det = S1 * S2 - np.abs(X) ** 2
-    den = (S1 + S2 - 2 * X.real)
-    Sf, w1, w2 = det / den, ((S2 - X) / den).real, ((S1 - X) / den).real
-    dn = nu[1] - nu[0]
-    print('KL 201 aliasing correlation', round(float((X.real.sum() * 2 - X[0].real) * dn / np.sqrt(alias_var(40)[j - 1] * alias_var(20)[j - 1]) * o1 * o2), 3))
-    f, ax = fig_ax(1218, 1117, 2, 1, sharex=True, height_ratios=(1.6, 1))
-    ax[0].plot(nu, S1, color=NAVY, label='40×40: aliasing + noise')
-    ax[0].plot(nu, S2, color=ORANGE, label='20×20: aliasing + noise')
-    ax[0].plot(nu, np.abs(X), ':', color=GREY, label='$|S_{a,12}|$: common aliasing')
-    ax[0].plot(nu, Sf, 'k', lw=1.8, label='fused $S_f$')
-    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e0))
-    ax[0].set(xlabel='', title='KL 201, ' + flux_tex(p))
-    ax[0].legend(loc='lower left')
-    ax[1].plot(nu, w1, color=NAVY)
-    ax[1].plot(nu, w2, color=ORANGE)
-    ax[1].set(xlabel='Frequency [Hz]', ylabel='weight', ylim=(-0.05, 1.05))
+    import saeb_multi as MU
+    j, p = 41, PHI['hi']
+    d40 = design(40, p)
+    o1 = d40['og'][j - 1]
+    f, ax = fig_mm(88, 66, 2, 2, sharex=True, height_ratios=(1.7, 1))
+    for k, (n2, c2) in enumerate(((20, MO), (10, MO))):
+        nu, a1, a2, a12 = _cross(n2, j)
+        o2 = design(20, p)['og'][j - 1] if n2 == 20 else MU.og10(RMOD, d40['rms'] ** 2)[j - 1]
+        S1, S2 = a1 / o1 ** 2 + noise0(40, p)[j - 1] / o1 ** 2 / FS, a2 / o2 ** 2 + noise0(n2, p)[j - 1] / o2 ** 2 / FS
+        X = a12 / o1 / o2
+        den = (S1 + S2 - 2 * X.real)
+        Sf, w1, w2 = (S1 * S2 - np.abs(X) ** 2) / den, ((S2 - X) / den).real, ((S1 - X) / den).real
+        dn = nu[1] - nu[0]
+        rho = float((X.real.sum() * 2 - X[0].real) * dn * o1 * o2 /
+                    np.sqrt((2 * a1.sum() - a1[0]) * dn * (2 * a2.sum() - a2[0]) * dn))
+        print(f'KL {j}, 40x40 + {n2}x{n2}: aliasing correlation {rho:.3f}, OG {o1:.2f} / {o2:.2f}')
+        x = ax[0, k]
+        x.plot(nu, S1, color=NAVY, label='40×40: aliasing + noise')
+        x.plot(nu, S2, color=c2, label='second WFS: aliasing + noise')
+        x.plot(nu, X.real, ':', color=GREY, lw=1.6, label='Re $S_{a,12}$: common aliasing')
+        x.plot(nu, Sf, color=MP, lw=1.8, label='fused $S_f$')
+        psd_axes(x, 'PSD [nm$^2$/Hz]' if k == 0 else None, yl=(1e-7, 1e-1))
+        x.set(xlabel='', title=f'40×40 + {n2}×{n2}:  ρ = {rho:.2f}')
+        ax[1, k].plot(nu, w1, color=NAVY)
+        ax[1, k].plot(nu, w2, color=c2)
+        ax[1, k].set(xlabel='Frequency [Hz]', ylabel='weight' if k == 0 else None, ylim=(-0.1, 1.1))
+    f.suptitle(f'KL {j}, ' + flux_tex(p), fontsize=11)
+    f.legend(*ax[0, 0].get_legend_handles_labels(), loc='outside lower center', ncol=2, fontsize=9, columnspacing=1.2)
     save(f, 's30_fig')
-
-
-def fig_s31(n=400):
-    j, phis = 201, np.array([1e3, 10 ** 3.5, 1e4, 10 ** 4.5, 1e5, 10 ** 5.5, 1e6, 10 ** 6.5])
-    nu, a1, a2, a12 = _cross(j)
-    L = C.Loop(spectra(), FS, DELTA, alias_scale=0.0, modes=[j - 1])
-    P, Xi, v = L.Sp[0], L.Xi[0], L.var_phi[0]
-    A1, A2, A12 = (_fold(nu, s, L) for s in (a1, a2, a12))
-    J1 = lambda S: fir_bound([[P + S]], Xi, v, L.N, n)
-    R = {k: [] for k in ('20 alone', '40+20 static', '40+20', '40+40', '40+20 split', '40+40 split', '40+40 no aliasing')}
-
-    def sensors(p):
-        """OG-compensated aliasing (40, 20, cross) and noise (40, 20) with p phot/ms on each sensor."""
-        o1, o2 = design(40, p)['og'][j - 1], design(20, p)['og'][j - 1]
-        return (A1.real / o1 ** 2, A2.real / o2 ** 2, A12 / o1 / o2, noise0(40, p)[j - 1] / o1 ** 2, noise0(20, p)[j - 1] / o2 ** 2)
-    for p in phis:
-        E1, E2, X, n1, n2 = sensors(p)
-        ref = J1(E1 + n1)
-        R['20 alone'].append(J1(E2 + n2) / ref)
-        R['40+20 static'].append(min(J1(a * a * (E1 + n1) + (1 - a) ** 2 * (E2 + n2) + 2 * a * (1 - a) * X.real) for a in np.linspace(0.3, 1, 29)) / ref)
-        R['40+40 no aliasing'].append(J1(0 * E1 + n1 / 2) / J1(0 * E1 + n1))
-        for q, t in ((p, ''), (p / 2, ' split')):
-            E1, E2, X, n1, n2 = sensors(q)
-            R['40+20' + t].append(fir_bound([[P + E1 + n1, P + X], [P + X.conj(), P + E2 + n2]], Xi, v, L.N, n) / ref)
-            R['40+40' + t].append(J1(E1 + n1 / 2) / ref)
-    for k, y in R.items():
-        print(f'{k:18s}', np.round(y, 3))
-    f, ax = fig_ax(1267, 842)
-    ax.axhline(1, color=GREY, lw=1)
-    for k, c in (('40+40', LEAF), ('40+20', ORANGE)):
-        ax.semilogx(phis, R[k], '-o', ms=3.5, color=c, label=k.replace('40', '40×40', 2).replace('+20', '+20×20') + ': 2× the photons')
-        ax.semilogx(phis, R[k + ' split'], '--o', ms=3.5, mfc='w', color=c, label='same photons, split 50/50')
-    ax.set(xlabel='Flux of the single 40×40 [detected phot/ms]', ylabel='$J^*/J^*_{40×40}$', ylim=(0.75, 1.45), title='KL 201')
-    ax.legend(loc='upper right', fontsize=9)
-    save(f, 's31_fig')
 
 
 # ------------------------------------------------------------------------------------------------ image
@@ -914,12 +1088,12 @@ def fig_s19():
     d = design(40, PHI['mid'])
     H, fit, dl, prof, r = halos()
     lam = spectra().var('pp')
-    f, ax = fig_ax(1117, 766)
+    f, ax = fig_mm(35, 29, ppi=560)
     j = np.arange(1, NM[40] + 1)
     ax.loglog(j, lam, color=GREY, label='open loop')
-    ax.loglog(j, d['J'], color=NAVY, label='closed loop $\\sigma_j^2$ (Wiener)')
-    ax.set(xlabel='KL mode j', ylabel='[nm$^2$]', xlim=(1, NM[40]))
-    ax.legend()
+    ax.loglog(j, d['J'], color=NAVY, label='closed loop')
+    ax.set(xlabel='KL mode j', ylabel='[nm$^2$]', xlim=(1, NM[40]), xticks=(1, 10, 100), yticks=(1e-1, 1e1, 1e3, 1e5))
+    ax.legend(loc='upper right', fontsize=8.5, handlelength=1.2, borderaxespad=0.2)
     save(f, 's19_Picture8')
     halo = np.tensordot(d['J'], H, 1) + fit
     ift = lambda I: np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(I))).real * I.size
@@ -935,11 +1109,11 @@ def fig_s19():
     for I, nm, t, v, lab in ((halo, 's19_Picture13', 'Residual phase PSD', (-5.5, -3), 'log$_{10}$ Φ$_{res}$/A'),
                              (psf, 's20_Picture8', f'Long-exposure PSF (Strehl {psf.max():.2f})', (-6, 0), 'log$_{10}$ (DL peak)'),
                              (coro, 's20_Picture14', 'Perfect coronagraph', (-6, 0), 'log$_{10}$ (DL peak)')):
-        f, ax = fig_ax(957, 792)
-        im = ax.imshow(cut(I), cmap='inferno', vmin=v[0], vmax=v[1], extent=(-20.1, 20.1, -20.1, 20.1), origin='lower')
-        ax.set(xlabel='λ/D', ylabel='λ/D', title=t, xticks=(-20, -10, 0, 10, 20), yticks=(-20, -10, 0, 10, 20))
+        f, ax = fig_mm(33, 29, ppi=560)
+        im = ax.imshow(cut(I), cmap='turbo', vmin=v[0], vmax=v[1], extent=(-20.1, 20.1, -20.1, 20.1), origin='lower')
+        ax.set(xlabel='λ/D', xticks=(-20, 0, 20), yticks=(-20, 0, 20))
         ax.grid(False)
-        f.colorbar(im, ax=ax, label=lab, shrink=0.85)
+        f.colorbar(im, ax=ax, shrink=0.9, ticks=np.arange(int(np.ceil(v[0])), v[1] + 0.01))
         save(f, nm)
 
 
@@ -952,31 +1126,149 @@ def terms(d):
     return lag, al - lag, d['J'] - al
 
 
+def ctrl_terms(phi, kind, chunk=50):
+    """lag and aliasing + noise per mode [nm^2] of the optimised fixed controller (re-optimised, cached)."""
+    f = f'{OUT}/terms_{kind}_40x40_{NM[40]}modes_{phi:.2e}.npy'
+    if not os.path.exists(f):
+        og, out = design(40, phi, kind)['og'], []
+        for i in range(0, NM[40], chunk):
+            m = np.arange(i, min(i + chunk, NM[40]))
+            L = C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=noise0(40, phi) / og ** 2, modes=m)
+            c = L.optimize(kind)
+            lag = C.Loop(spectra(), FS, DELTA, alias_scale=0.0, modes=m).cost(c)
+            out.append(np.stack([lag, L.cost(c) - lag]))
+            del L
+            torch.cuda.empty_cache()
+        np.save(f, np.concatenate(out, 1))
+    T = np.load(f)
+    print(f'  terms {kind} {phi / SUB:g} phot/ms/subap: lag {np.sqrt(T[0].sum()):.1f}, alias + noise {np.sqrt(T[1].sum()):.1f} nm', flush=True)
+    return T
+
+
+def _contrast_axes(x, r, title):
+    x.set(xlabel='Separation [λ/D]', xlim=(0.5, 24), ylim=(1e-8, 1e-1), title=title)
+
+
+def coro_image(J):
+    """2-D raw contrast (perfect coronagraph) of the per-mode residual J [nm^2] + fitting, as in fig_s19."""
+    H, fit, dl, prof, r = halos()
+    halo = np.tensordot(J, H, 1) + fit
+    ift = lambda I: np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(I))).real * I.size
+    otf, B = ift(dl), ift(halo)
+    B = np.where(otf > 1e-3 * otf.max(), B / np.maximum(otf, 1e-3 * otf.max()), 0)
+    s2 = B.max()
+    psf = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(otf * np.exp(-(s2 - B))))).real / otf.size
+    return psf - np.exp(-s2) * dl
+
+
+def _multi_sel(g, m=2, rm=0):
+    return int(np.flatnonzero(g['ms'] == m)[0]), int(np.flatnonzero(g['rms'] == rm)[0])
+
+
 def fig_s33():
+    """error terms, controllers, fusion vs cascade (raw contrast, perfect coronagraph), coronagraphic images."""
+    import saeb_multi as MU
     H, fit, dl, prof, r = halos()
     P = np.array([prof(h) for h in H])
     pf = prof(fit)
-    f, ax = fig_ax(2418, 942, 1, 2, sharey=True)
-    rc = np.sqrt(NM[40] * 4 / np.pi) / 2
-    for x, p in zip(ax, (PHI['hi'], PHI['lo'])):
+    print('fitting contrast at 1, 2, 3, 5, 8, 10, 12 lambda/D:', ['%.1e' % np.interp(x, r, pf) for x in (1, 2, 3, 5, 8, 10, 12)])
+    fl = (PHI['hi'], PHI['lo'])
+    # error terms
+    f, ax = fig_mm(124, 56, 1, 2, sharey=True)
+    for x, p in zip(ax, fl):
         d = design(40, p)
         t = terms(d)
-        print(f'{p:.0e}: lag, aliasing, noise', [round(float(np.sqrt(v.sum())), 1) for v in t], 'nm')
-        x.axvline(rc, color='#BBBBBB', lw=0.9)
-        x.semilogy(r, d['J'] @ P + pf, 'k', lw=2, label='total, Wiener')
-        x.semilogy(r, pf, '--', color=RED, lw=1.8, label='fitting', zorder=5)
-        for v, c, lab in zip(t, (TEAL, ORANGE, GREY), ('lag', 'aliasing', 'noise')):
+        print(f'{p / SUB:g} phot/ms/subap: lag, aliasing, noise', [round(float(np.sqrt(v.sum())), 1) for v in t], 'nm')
+        x.semilogy(r, d['J'] @ P + pf, color=MB, lw=2, label='total (Wiener)')
+        x.semilogy(r, pf, '--', color=MR, lw=1.8, label='fitting', zorder=5)
+        for v, c, lab in zip(t, (MO, MY, MP), ('lag', 'aliasing', 'noise')):
             x.semilogy(r, v @ P, color=c, label=lab)
-        if p == PHI['hi']:
-            for k in ('iir2', 'leaky'):
-                x.semilogy(r, design(40, p, k)['J'] @ P + pf, color=CTRL[k], label=f'total, {NAME[k]}')
-        else:
-            x.semilogy(r, design(40, p, 'wiener', 0.5)['J'] @ P + pf, color=NAVY, lw=1.6, label='total, two 40×40 WFS')
-        x.set(xlabel='Separation [λ/D]', xlim=(0.5, 24), ylim=(1e-7, 1e-1),
-              title=flux_tex(p) + (': controllers' if p == PHI['hi'] else ': second WFS'))
+        _contrast_axes(x, r, flux_tex(p))
+        x.set_ylim(10 ** np.floor(np.log10(pf[(r >= 0.5) & (r <= 24)].min())), 1e-1)
         x.legend(ncol=2, loc='upper right')
     ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
-    save(f, 's33_fig')
+    save(f, 's33_terms')
+    # controllers: what differs is the split lag / (aliasing + noise)
+    f, ax = fig_mm(124, 56, 1, 2, sharey=True)
+    for x, p in zip(ax, fl):
+        d = design(40, p)
+        lag, al, no = terms(d)
+        T = dict(wiener=np.stack([lag, al + no]), iir2=ctrl_terms(p, 'iir2'), leaky=ctrl_terms(p, 'leaky'))
+        for k in ('leaky', 'iir2', 'wiener'):
+            c = CTRL[k]
+            x.semilogy(r, T[k].sum(0) @ P, color=c, lw=2 if k == 'wiener' else 1.5)
+            x.semilogy(r, T[k][0] @ P, '--', color=c, lw=1)
+        h1 = [matplotlib.lines.Line2D([], [], color=CTRL[k], lw=1.8, label=NAME[k]) for k in ('leaky', 'iir2', 'wiener')]
+        h2 = [matplotlib.lines.Line2D([], [], color=GREY, ls=ls, lw=lw, label=lab)
+              for ls, lw, lab in (('-', 1.5, 'total'), ('--', 1, 'lag'))]
+        x.add_artist(x.legend(handles=h1, loc='upper right', bbox_to_anchor=(1.0, 1.0)))
+        x.legend(handles=h2, loc='upper right', bbox_to_anchor=(0.72, 1.0))
+        x.set(xlabel='Separation [λ/D]', xlim=(0.5, 15), ylim=(2e-6, 1e-1), title=flux_tex(p))
+    ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
+    save(f, 's33_ctrl')
+    # fusion vs cascade: 10x10 at 2 kHz, rMod 0, each WFS with the full flux
+    g = MU.grid()
+    a_, b_ = _multi_sel(g)
+    sg = MU.split()
+    f, ax = fig_mm(144, 48, 1, 2, sharey=True)
+    for x, p in zip(ax, (PHI['hi'], PHI['lo'])):
+        i = int(np.argmin(np.abs(g['phis'] / p - 1)))
+        x.semilogy(r, g['J40'][i] @ P + pf, color=NAVY, lw=1.6, label='single')
+        x.semilogy(r, sg['J2'][i] @ P + pf, '--', color=NAVY, lw=1.3, alpha=0.55, label='single, 2× flux')
+        x.semilogy(r, g['Jc'][i, a_, b_] @ P + pf, color=PLUM, lw=1.6, label='cascade')
+        x.semilogy(r, g['Jf'][i, a_, b_] @ P + pf, color=ORANGE, lw=1.6, label='fusion')
+        print(f'{p / SUB:g}: single / single 2x / cascade / fusion', [round(float(np.sqrt(J.sum())), 1) for J in (g['J40'][i], sg['J2'][i], g['Jc'][i, a_, b_], g['Jf'][i, a_, b_])])
+        _contrast_axes(x, r, flux_tex(p))
+        x.set_ylim(1e-5, 1e-1)
+    ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
+    f.legend(*ax[0].get_legend_handles_labels(), loc='outside right center')
+    save(f, 's33_multi')
+    # backup: the three coronagraphic images at 10 phot/ms/subap
+    i = int(np.argmin(np.abs(g['phis'] / PHI['lo'] - 1)))
+    f, ax = fig_mm(144, 54, 1, 3)
+    c, w = H.shape[1] // 2, 16 * PAD
+    for x, J, t in zip(ax, (g['J40'][i], g['Jc'][i, a_, b_], g['Jf'][i, a_, b_]), ('single', 'cascade', 'fusion')):
+        I = coro_image(J)[c - w:c + w + 1, c - w:c + w + 1]
+        im = x.imshow(np.log10(np.maximum(I, 1e-12)), cmap='turbo', vmin=-5, vmax=-2.3, extent=(-16.1, 16.1, -16.1, 16.1), origin='lower')
+        x.set(title=f'{t}: {np.sqrt(J.sum()):.0f} nm', xlabel='λ/D', xticks=(-15, -10, -5, 0, 5, 10, 15), yticks=(-15, -10, -5, 0, 5, 10, 15))
+        x.grid(False)
+    ax[0].set_ylabel('λ/D')
+    f.colorbar(im, ax=ax, label='log$_{10}$ raw contrast', shrink=0.85)
+    save(f, 's33_coro')
+
+
+def fig_s31():
+    """40x40 (1 kHz) + 10x10 (2 kHz, rMod 0) fused: each WFS with the full flux, or the flux split optimally."""
+    import saeb_multi as MU
+    g, sg = MU.grid(), MU.split()
+    a_, b_ = int(np.flatnonzero(g['ms'] == 2)[0]), int(np.flatnonzero(g['rms'] == 0)[0])
+    x = g['phis'] / SUB
+    r = lambda J: np.sqrt(J.sum(-1))
+    t40, t2, tf = r(g['J40']), r(sg['J2']), r(g['Jf'][:, a_, b_])
+    ts = r(sg['Js'])
+    k = ts.argmin(1)
+    f, ax = fig_mm(110, 41, 1, 2)
+    ax[0].semilogx(x, t40, '-o', ms=4, color=NAVY, label='40×40 alone')
+    ax[0].semilogx(x, t2, '--', color=NAVY, label='40×40 alone, 2× flux')
+    ax[0].semilogx(x, tf, '-s', ms=4, color=ORANGE, label='fused, each WFS full flux')
+    ax[0].semilogx(x, ts.min(1), '-D', ms=4, color=PLUM, label='fused, flux split')
+    ax[0].set(xlabel='Flux [phot/ms/subap]', ylabel='$\\sigma_{loop}$ [nm rms]', ylim=(0, None))
+    ax[0].legend(loc='upper right')
+    for nm_, v in (('40 alone', t40), ('40 2x', t2), ('fused full', tf), ('fused split', ts.min(1))):
+        print(f'{nm_:12s}', np.round(v, 1), 'gain vs 40 alone', np.round(1 - v / t40, 3))
+    print('best 10x10 share', sg['U'][k])
+    i = int(np.argmin(np.abs(g['phis'] / PHI['lo'] - 1)))
+    j = np.arange(1, NM[40] + 1)
+    ax[1].loglog(j, np.sqrt(g['J40'][i]), color=NAVY, lw=1, label='40×40 alone')
+    ax[1].loglog(j, np.sqrt(sg['J2'][i]), '--', color=NAVY, lw=1, alpha=0.55, label='40×40 alone, 2× flux')
+    ax[1].loglog(j, np.sqrt(g['Jf'][i, a_, b_]), color=ORANGE, lw=1, label='fused, full flux')
+    ax[1].loglog(j, np.sqrt(sg['Js'][i, k[i]]), color=PLUM, lw=1, label=f'fused, split ({100 * sg["U"][k[i]]:.0f}% to 10×10)')
+    ax[1].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), title=flux_tex(PHI['lo']))
+    ax[1].set_yticks([1, 2, 3, 5, 10, 20], ['1', '2', '3', '5', '10', '20'])
+    ax[1].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax[1].set_ylim(0.6, None)
+    ax[1].legend(loc='lower left', fontsize=8, handlelength=1.4, labelspacing=0.25)
+    save(f, 's31_fig')
 
 
 if __name__ == '__main__':

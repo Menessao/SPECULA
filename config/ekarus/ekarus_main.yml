@@ -153,19 +153,23 @@ true_res:
     in_ef: ['prop.out_source_ngs_ef']
   outputs: ['out_modes']
 
+# DM shape (KL coefficients of the DM layer) computed at step k, seen by prop at step k+1.
+# Not 'dm.out_layer:-1': an object whose only input is delayed is never triggered (nothing was saved).
 dm_modes:
   class:            'ModalAnalysis'
   ifunc_inv_object: 'dm468_160pix_kl_inv'
   inputs:
-    in_ef: ['dm.out_layer:-1']
+    in_ef: ['dm.out_layer']
   outputs: ['out_modes']
 
+# Full turbulence on the same KL basis: residual plus DM, with the sign of the DM layer (dm_modes = -command)
+# and the DM shape that prop used at this step (dm_modes of the previous step)
 atmo_modes:
   class: 'BaseOperation'
-  sum:    true
+  sub:    true
   inputs:
-    in_value1: 'dm_modes.out_modes'
-    in_value2: 'true_res.out_modes'
+    in_value1: 'true_res.out_modes'
+    in_value2: 'dm_modes.out_modes:-1'
   outputs: ['out_value']
 
 # Data store for results

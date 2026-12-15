@@ -1,0 +1,106 @@
+% beamerthemeSAEB.sty -- minimal theme for the SAEB seminar deck
+% Helvetica (Nimbus Sans) text, sans-serif math, navy/teal palette.
+\mode<presentation>
+
+\RequirePackage[T1]{fontenc}
+\RequirePackage[scaled=0.95]{helvet}
+\RequirePackage{amsmath,amssymb,bm,mathtools}
+\RequirePackage[helvet]{sfmath}
+\RequirePackage{tikz}
+\usetikzlibrary{calc,positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{booktabs}
+
+\usefonttheme{professionalfonts}   % keep sfmath, do not let beamer touch math
+\renewcommand{\familydefault}{\sfdefault}
+
+% ---------- palette ----------
+\definecolor{navy}{HTML}{1F3A5F}
+\definecolor{teal}{HTML}{1497A3}
+\definecolor{ink}{HTML}{222222}
+\definecolor{muted}{HTML}{6B7280}
+\definecolor{e2e}{HTML}{E07A2F}
+\definecolor{plum}{HTML}{8B6BB8}
+\definecolor{leaf}{HTML}{3E9B5A}
+\definecolor{boxfill}{HTML}{F4F7FA}
+\definecolor{tmpred}{HTML}{E9B3B9}
+
+\setbeamercolor{normal text}{fg=ink,bg=white}
+\setbeamercolor{structure}{fg=navy}
+\setbeamercolor{frametitle}{fg=navy}
+\setbeamercolor{itemize item}{fg=teal}
+\setbeamercolor{itemize subitem}{fg=teal}
+\setbeamercolor{alerted text}{fg=teal}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\raisebox{0.18ex}{\tikz\fill[teal](0,0)circle(0.45ex);}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.25ex}{\tikz\fill[teal](0,0)rectangle(0.6ex,0.6ex);}}
+\setbeamerfont{itemize/enumerate body}{size=\footnotesize}
+\setbeamerfont{itemize/enumerate subbody}{size=\footnotesize}
+\setlength{\leftmargini}{1.2em}
+
+\setbeamersize{text margin left=8mm,text margin right=8mm}
+
+% ---------- frame title: Title  subtitle, rule below ----------
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{frametitle}{%
+  \vspace*{3.2mm}%
+  \usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle
+  \ifx\insertframesubtitle\@empty\else
+    \hspace{0.7em}{\normalsize\mdseries\color{teal}\insertframesubtitle}%
+  \fi
+  \par\vspace{-1.2mm}%
+  {\color{teal}\rule{\linewidth}{0.9pt}}\par\vspace{-3mm}%
+}
+
+% ---------- footer ----------
+\newcommand{\eventline}{GRD seminar, Marseille, 17.12.2026}
+\setbeamertemplate{footline}{%
+  \hspace*{8mm}%
+  \raisebox{3.2mm}{\fontsize{5}{6}\selectfont\color{muted}\eventline}%
+  \hfill
+  \raisebox{3.2mm}{\fontsize{6}{7}\selectfont\bfseries\color{teal}\insertframenumber}%
+  \hspace*{8mm}}
+
+% ---------- helpers ----------
+\newcounter{figno}
+% \figcap{text}: numbered caption "Fig. N  text"
+\newcommand{\figcap}[1]{\refstepcounter{figno}%
+  {\fontsize{6}{7.5}\selectfont\textcolor{teal}{\textbf{Fig.~\thefigno}}\enspace\textcolor{muted}{#1}}}
+% \refbox[width]{Author+Year}{Title}
+\newcommand{\refbox}[3][0.42\linewidth]{%
+  \begin{minipage}[t]{#1}\begin{tcolorbox}[enhanced,width=\linewidth,colback=white,colframe=muted!70,boxrule=0.3pt,
+      arc=0pt,left=2pt,right=2pt,top=1pt,bottom=1pt,halign=center]
+    \fontsize{5.5}{6.6}\selectfont\hyphenpenalty=10000\exhyphenpenalty=10000\textbf{#2}\\\textit{#3}
+  \end{tcolorbox}\end{minipage}}
+% teal left bar around a block of text
+\newtcolorbox{barblock}[1][]{blanker,borderline west={1pt}{0pt}{teal},left=3mm,#1}
+\newtcolorbox{orangebar}[1][]{blanker,borderline west={1pt}{0pt}{e2e},left=3mm,#1}
+% "temporary" overlay: pale red box behind a figure
+\newcommand{\temporary}[1]{%
+  \begin{tcolorbox}[enhanced,colback=tmpred!60,colframe=tmpred!60,boxrule=0pt,arc=0pt,
+    left=1mm,right=1mm,top=1mm,bottom=1mm]#1\end{tcolorbox}}
+% numbered square badge
+\newcommand{\badge}[2][teal]{\tikz[baseline=(b.base)]\node[fill=#1,text=white,font=\bfseries\footnotesize,
+  minimum size=4.2mm,inner sep=0pt](b){#2};}
+\newcommand{\up}{\mathrm}
+
+% ---------- concentric rings (title, dividers, closing) ----------
+% \rings{centre}{ring colour}{dot colour}
+\newcommand{\rings}[3]{%
+  \foreach \r/\o in {4/0.9,8/0.8,12/0.7,16/0.6,20/0.5,24/0.4,28/0.3}{\draw[#2,line width=0.7pt,opacity=\o] (#1) circle (\r mm);}
+  \fill[#3] (#1) circle (3.2mm);}
+
+% ---------- section divider: \divider{bar colour}{title} ----------
+\newcommand{\divider}[2]{%
+  {\setbeamercolor{background canvas}{bg=navy}
+   \setbeamertemplate{footline}{\hfill\raisebox{3.2mm}{\fontsize{6}{7}\selectfont\color{white!60!navy}\insertframenumber}\hspace*{8mm}}
+   \begin{frame}
+     \begin{tikzpicture}[remember picture,overlay]
+       \rings{$(current page.center)+(52mm,0)$}{white!25!navy}{white!30!navy}
+       \node[anchor=south west,text=white,font=\fontsize{26}{30}\selectfont\bfseries,inner sep=0pt] at ($(current page.west)+(11mm,2mm)$) {#2};
+       \fill[#1] ($(current page.west)+(11mm,-4.5mm)$) rectangle ++(13mm,-1.1mm);
+     \end{tikzpicture}
+   \end{frame}}}
+
+\mode<all>
