@@ -706,7 +706,7 @@ class Loop:
 
     def optimize(self, kind='iir2', modes=None, sens_max_db=20.0, n_coarse=2 ** 12, n_random=6,
                  iters=(60, 30, 30), seed=1, verbose=False):
-        """Batched optimisation of one SISO controller per mode ('leaky', 'iir2', 'iir3'): all modes
+        """Batched optimisation of one SISO controller per mode ('int', 'leaky', 'iir2', 'iir3'): all modes
         and starts at once (damped Newton with exact Hessians on a stable-pole parametrisation;
         closed-loop stability by Schur-Cohn, |S| <= sens_max_db as a stiff penalty). Coarse grid
         (n_coarse), warm start from the neighbouring modes, polish on this loop's grid.
@@ -809,6 +809,7 @@ class FirController:
 
 
 RHO = 0.9995            # controller pole radius limit (as sd_model)
+INT_POLE = 1 - 1e-9     # 'int': pure integrator; the pole is not exactly 1 only to keep C / (1 + C P) finite at DC
 
 
 def _theta_to_ba(kind, th, fam=None):
@@ -818,6 +819,9 @@ def _theta_to_ba(kind, th, fam=None):
     if kind == 'leaky':
         g, lam = torch.exp(th[..., 0]), RHO * torch.sigmoid(th[..., 1])
         return g[..., None], torch.stack([torch.ones_like(g), -lam], -1)
+    if kind == 'int':                                                # (log g,): g / (1 - z^-1)
+        g = torch.exp(th[..., 0])
+        return g[..., None], torch.stack([torch.ones_like(g), torch.full_like(g, -INT_POLE)], -1)
     u, v = th[..., -2], th[..., -1]
     r, ang = RHO * torch.sigmoid(u), np.pi * torch.sigmoid(v)
     p1, p2 = RHO * torch.tanh(u), RHO * torch.tanh(v)
@@ -840,6 +844,8 @@ def _ba_to_theta(kind, b, a):
     """inverse of _theta_to_ba (starts): returns (theta, family)."""
     if kind == 'leaky':
         return np.array([np.log(b[0]), _logit(-a[1] / RHO)]), True
+    if kind == 'int':
+        return np.array([np.log(b[0])]), True
     rts = np.roots(a[:3]) if len(a) > 2 and a[2] != 0 else np.array([-a[1], 0.0])
     if np.iscomplexobj(rts) and abs(rts[0].imag) > 0:
         z = rts[np.argmax(rts.imag)]
@@ -856,6 +862,9 @@ def _starts(kind, n_random, seed):
     rng = np.random.default_rng(seed)
     if kind == 'leaky':
         th = [_ba_to_theta('leaky', [g], [1, -l])[0] for g in (0.1, 0.3, 0.6) for l in (0.9, 0.99, 0.999)]
+        return np.array(th), np.ones(len(th), bool)
+    if kind == 'int':
+        th = [[np.log(g)] for g in (0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7)]
         return np.array(th), np.ones(len(th), bool)
     ba = [([0.50, -0.50, 0.10], [1, -1.90, 0.91]), ([0.40, -0.35, 0.05], [1, -1.85, 0.88]),
           ([0.35, -0.25, 0.05], [1, -1.60, 0.70]), ([0.70, -0.50, 0.20], [1, -0.95, 0.05]),

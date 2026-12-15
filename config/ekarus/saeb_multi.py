@@ -87,15 +87,13 @@ def afit_var(rm):
 
 
 # ------------------------------------------------------------------------------------------------ 40x40 loop
-@lru_cache(12)
-def stage1(phi):
-    """40x40 Wiener design at 1 kHz: per-mode J, og, and the stationarised continuous residual spectra
-    (two-sided, nm^2/Hz on sp.nu) of every mode; checks int S_res = J."""
-    d, sp = S.design(40, phi), S.spectra()
-    L, F = d['loop'], d['F']
+def _sres(L, F, rows):
+    """Stationarised continuous residual spectra (two-sided, nm^2/Hz on nu_ext) of the loop L (modes = rows of the
+    spectra) with closed-loop filter F = C / (1 + C P) on L's half grid (any controller, or the Wiener F)."""
+    sp = S.spectra()
     # exact on the loop grid f = n +- w (stable form), then interpolated on sp.nu:
     # S_res = S_phi |1 - H F sinc|^2 + |H F|^2 (S_p - sinc^2 S_phi),  H = sinc(f) exp(-2 i pi f Delta)
-    St = bk.t(sp.S['pp'].real.astype(float), bk.F64, DEV)
+    St = bk.t(sp.S['pp'][rows].real.astype(float), bk.F64, DEV)
     fs, rs = [], []
     for n in range(NUMAX // int(S.FS) + 1):
         for sg in ((1,) if n == 0 else (1, -1)):
@@ -113,6 +111,16 @@ def stage1(phi):
     i = torch.clamp(torch.searchsorted(f, x) - 1, 0, len(f) - 2)
     t = ((x - f[i]) / (f[i + 1] - f[i])).clamp(0, 1)
     Sres = bk.n(((1 - t) * R[:, i] + t * R[:, i + 1]) / S.FS).astype(np.float32)
+    return Sres
+
+
+@lru_cache(12)
+def stage1(phi):
+    """40x40 Wiener design at 1 kHz: per-mode J, og, and the stationarised continuous residual spectra
+    (two-sided, nm^2/Hz on sp.nu) of every mode; checks int S_res = J."""
+    d, sp = S.design(40, phi), S.spectra()
+    L, F = d['loop'], d['F']
+    Sres = _sres(L, F, slice(None))
     v = 2 * Sres.sum(-1) * sp.dnu - Sres[:, 0] * sp.dnu
     err = np.abs(v / d['J'] - 1)
     print(f'  stage 1 {phi / S.SUB:.3g} phot/ms/subap: {d["rms"]:.1f} nm; int S_res / J - 1: median {np.median(err):.1e}, max {err.max():.1e}', flush=True)
@@ -285,3 +293,48 @@ def split(rm=0, m=2):
 
 if __name__ == '__main__' and len(__import__('sys').argv) > 1 and __import__('sys').argv[1] == 'split':
     split()
+
+
+# ------------------------------------------------------------------------------------------------ fixed controllers
+def stage1_ctrl(phi, kind, chunk=50):
+    """40x40 with a fixed controller (kind of ao_control.optimize, e.g. 'int') on every mode, re-optimised at the
+    converged OG of that controller (as saeb_figures.ctrl_terms): per-mode J, og, residual spectra; cached."""
+    f = f'{OUT}/stage1_{kind}_40x40_{S.NM[40]}modes_{phi:.2e}.npz'
+    if os.path.exists(f):
+        return dict(np.load(f))
+    og, sp = S.design(40, phi, kind)['og'], S.spectra()
+    J, Sres = [], []
+    for i in range(0, S.NM[40], chunk):
+        m = np.arange(i, min(i + chunk, S.NM[40]))
+        L = C.Loop(sp, S.FS, S.DELTA, alias_var=S.alias_var(40), og=og, noise=S.noise0(40, phi) / og ** 2, modes=m)
+        c = L.optimize(kind)
+        CC = L._poly(bk.t(c.b, bk.F64, DEV)) / L._poly(bk.t(c.a, bk.F64, DEV))
+        J.append(L.cost(c))
+        Sres.append(_sres(L, CC / (1 + CC * L.Pd), m))
+        del L
+        torch.cuda.empty_cache()
+    J, Sres = np.concatenate(J), np.concatenate(Sres)
+    v = 2 * Sres.sum(-1) * sp.dnu - Sres[:, 0] * sp.dnu
+    print(f'  stage 1 {kind} {phi / S.SUB:.3g} phot/ms/subap: {np.sqrt(J.sum()):.1f} nm; int S_res / J - 1: median '
+          f'{np.median(np.abs(v / J - 1)):.1e} (max {np.abs(v / J - 1).max():.1e}, DM steps above NUMAX)', flush=True)
+    np.savez(f, J=J, og=og, Sres=Sres, rms=np.sqrt(J.sum()))
+    return dict(np.load(f))
+
+
+def cascade_ctrl(phi, kind, rm=0, m=2):
+    """cascade() with the same fixed controller kind in both stages: 40x40 (stage1_ctrl), then a 10x10 at m kHz
+    optimised on the residual of modes 1-54. Returns per-mode J (350) of the 40x40 alone and of the cascade."""
+    s1, sp = stage1_ctrl(phi, kind), S.spectra()
+    A2 = crosstalk(rm)[:, N10:] ** 2
+    og = og10(rm, float(s1['rms']) ** 2)
+    shape = pad(sp.S['aa'][:N10].real / sp.var('aa')[:N10, None])
+    E10 = A2 @ s1['Sres'][N10:] + shape * (afit_var(rm) / og ** 2)[:, None]
+    r = A.ModalSpectra(nu_ext(), dict(pp=s1['Sres'][:N10].astype(float), aa=E10.astype(float)), params=dict(atm=dict(r0=sp.r0)))
+    L = C.Loop(r, 1000.0 * m, 1 + 0.5 * m, alias_scale=1.0, noise=noise10(rm, phi / m) / og ** 2)
+    c = L.optimize(kind)
+    lost = s1['J'][:N10] - (2 * s1['Sres'][:N10].sum(-1) - s1['Sres'][:N10, 0]) * sp.dnu    # DM steps above NUMAX
+    J = s1['J'].copy()
+    J[:N10] = L.cost(c) + np.maximum(lost, 0)
+    print(f'  cascade {kind} {phi / S.SUB:.3g} phot/ms/subap: 40x40 {np.sqrt(s1["J"].sum()):.1f} -> {np.sqrt(J.sum()):.1f} nm, '
+          f'10x10 gains {np.round(c.b[[0, 1, 10, 53], 0], 2).tolist()}', flush=True)
+    return s1['J'], J

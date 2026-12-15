@@ -5,7 +5,7 @@ E2E check of the SAEB budget (deck results/ekarus/saeb): the same per-mode leaky
 The budget designs the leaky gains on the OG-compensated measurement y / OG: the E2E filter is (G / OG) / (1 - leak z^-1).
 Cases (CASES): leaky at 1.5", 100 phot/ms/subap; IIR2 at 1.0", 1000 phot/ms/subap. The budget at another seeing scales
 turbulence (r0), aliasing, OG table and fitting halo as fig_fix does; controllers re-optimised at the converged OG.
-usage: python saeb_e2e.py design | check | run | analyse | figure  [case]       (AO_DEVICE / --target: GPU 1)
+usage: python saeb_e2e.py design | check | run | analyse  [case];  figure [cases]       (AO_DEVICE / --target: GPU 1)
 """
 import os
 import sys
@@ -20,11 +20,17 @@ N, START, GPU = 350, 0.5, 1
 TOTAL = float(os.environ.get('E2E_TOTAL', 5.0))
 CASES = {'leaky': dict(kind='leaky', see=1.5, flux=100.0), 'iir2': dict(kind='iir2', see=1.0, flux=1000.0),
          'iir2r': dict(kind='iir2', see=1.0, flux=1000.0, sens=10.0)}      # iir2r: diagnostic, |S| <= 10 dB
+# *_sn: the same controllers (coefficients and budget of the base case) with the pyramid slope null subtracted in PyrSlopec:
+# the turbulence-averaged null of the aliasing calibration (mean slopes on 350-mode-corrected screens at the case seeing)
+CASES.update({k + '_sn': dict(CASES[k], base=k, sn=True) for k in ('leaky', 'iir2')})
 CASE = sys.argv[2] if len(sys.argv) > 2 else 'leaky'
+BASE = CASES[CASE].get('base', CASE)
 KIND, SEEING, FLUX = CASES[CASE]['kind'], CASES[CASE]['see'], CASES[CASE]['flux']
-TAG = f'saeb_e2e_{CASE}_350modes' if CASE == 'leaky' else f'saeb_e2e_{CASE}_s{SEEING:.1f}_f{FLUX:g}_350modes'
+TAG = f'saeb_e2e_{BASE}_350modes' if BASE == 'leaky' else f'saeb_e2e_{BASE}_s{SEEING:.1f}_f{FLUX:g}_350modes'
+SN_TAG = f'saeb_pyr5.0_40x40_350modes_s{SEEING:.1f}_sn' if CASES[CASE].get('sn') else None
 MAG = 4.04 - 2.5 * np.log10(FLUX / 100.0)          # 4.04: 99.1 phot/ms/subap measured (check)
 ODIR = OUT if CASE == 'leaky' else f'{OUT}/{CASE}'
+BDIR = OUT if BASE == 'leaky' else f'{OUT}/{BASE}'   # budget.npz of the base case
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPECULA = '/home/mmenessini/.conda/envs/specula/bin/specula'
 
@@ -34,9 +40,10 @@ def budget():
     import saeb_figures as S
     import ao_control as C
     import torch
-    f = f'{ODIR}/budget.npz'
+    f = f'{BDIR}/budget.npz'
     if os.path.exists(f):
         return dict(np.load(f))
+    assert BASE == CASE, f'run design {BASE} first'
     phi, sp = FLUX * S.SUB, S.spectra()
     r2 = S.og_table(40, SEEING)[0][0]
     for it in range(8):
@@ -54,12 +61,29 @@ def budget():
         if abs(J.sum() / r2 - 1) < 5e-3:
             break
         r2 = float(J.sum())
-    os.makedirs(ODIR, exist_ok=True)
+    os.makedirs(BDIR, exist_ok=True)
     np.savez(f, b=b, a=a, og=og, J=J)
     return dict(b=b, a=a, og=og, J=J)
 
 
+def make_sn():
+    """Slope null (Slopes, not interleaved like PyrSlopec) in calibration/ekarus/slopenulls from the aliasing-calibration null."""
+    import specula
+    specula.init(-1)                          # CPU: data object only
+    from specula.data_objects.slopes import Slopes
+    f = f'{CALIB}/slopenulls/{SN_TAG}.fits'
+    if not os.path.exists(f):
+        sn = fits.getdata(f'{CALIB}/aliasing/pyr5.0_40x40_350modes_s{SEEING:.1f}_slopes_null.fits').astype(np.float32)
+        os.makedirs(f'{CALIB}/slopenulls', exist_ok=True)
+        Slopes(slopes=sn, interleave=False).save(f, overwrite=False)
+        print('saved', f, f'(rms {sn.std():.4f})')
+
+
 def design():
+    if BASE != CASE:
+        assert os.path.exists(f'{CALIB}/filter/{TAG}.fits'), f'run design {BASE} first'
+        print(f'{CASE}: reuses {TAG}')
+        return make_sn()
     import saeb_figures as S
     import ao_control as C
     if CASE == 'leaky':                       # the original run: gains from the leaky design OG at 1.5", 100 phot/ms/subap
@@ -98,6 +122,9 @@ def yml(total, store, check=False):
     p['seeing']['constant'] = SEEING
     p['atmo']['fov'] = 2.0
     p['pyr_modalrec']['recmat_object'] = 'pyr5.0_40x40_350modes'
+    if SN_TAG:
+        make_sn()
+        p['pyr_slopes']['sn_object'] = SN_TAG
     del p['filter']
     p['filter'] = dict(**{'class': 'IirFilter'}, iir_filter_data_object=TAG, delay=1.0,
                        inputs=dict(delta_comm='pyr_modalrec.out_modes'))
@@ -166,7 +193,7 @@ def analyse():
     pd = n // 160                                                     # pixels per lambda/D
     rE = np.arange(ir.max() + 1) / pd
     cE = prof(coro) / dlpeak
-    J = S.all_modes(S.PHI['mid'], 'leaky') if CASE == 'leaky' else budget()['J']
+    J = S.all_modes(S.PHI['mid'], 'leaky') if BASE == 'leaky' else budget()['J']
     H, fit, dl, prf, r = S.halos()
     fit = fit * (SEEING / S.SEE) ** (5 / 3)
     P = np.array([prf(h) for h in H])
@@ -200,7 +227,7 @@ def coro_image(J, fit):
 def figure():
     """One figure per case: E2E and budget images, radial profiles (E2E, budget, budget first order)."""
     import saeb_figures as S
-    for k in ('leaky', 'iir2'):
+    for k in sys.argv[2:] or ('leaky', 'iir2'):
         d = dict(np.load(f'{OUT if k == "leaky" else OUT + "/" + k}/profiles.npz'))
         f, ax = S.fig_mm(144, 44, 1, 3, width_ratios=(1, 1, 1.35))
         for a_, I, t in ((ax[0], d['img_e2e'], 'E2E'), (ax[1], d['img_eb'], 'budget')):
@@ -218,5 +245,37 @@ def figure():
         S.save(f, f's_e2e_{k}')
 
 
+def nullfig():
+    """Backup: IIR2 E2E coronagraphic profiles with and without the slope null; modes of the null |R s0| (and |R s0| / OG,
+    the static residual it leaves without subtraction) with the measured static E2E residual of both runs."""
+    import saeb_figures as S
+    d0, d1 = (dict(np.load(f'{OUT}/{k}/profiles.npz')) for k in ('iir2', 'iir2_sn'))
+    R = fits.getdata(f'{CALIB}/rec/pyr5.0_40x40_350modes.fits', 'REC').astype(float)
+    sn = fits.getdata(f'{CALIB}/aliasing/pyr5.0_40x40_350modes_s1.0_slopes_null.fits').astype(float)
+    og = np.load(f'{OUT}/iir2/budget.npz')['og'][:N]
+    m = R @ sn
+    mean = {k: fits.getdata(json.load(open(f'{OUT}/{k}/last_run.json'))['path'] + '/ao_res.fits').astype(float)[int(START * 1000):, :N].mean(0)
+            for k in ('iir2', 'iir2_sn')}
+    f, ax = S.fig_mm(144, 54, 1, 2)
+    x = ax[0]
+    x.semilogy(d0['rE'], d0['cE'], color=S.MO, lw=1.6, label='E2E, no slope null')
+    x.semilogy(d1['rE'], d1['cE'], color=S.MB, lw=1.6, label='E2E, slope null')
+    x.semilogy(d1['r'], d1['exact'], '--', color='k', lw=1.2, label='budget')
+    x.set(xlabel='Separation [λ/D]', ylabel='Raw contrast', xlim=(0.5, 20), ylim=(2e-5, 2e-3), title='IIR2 coronagraphic profiles')
+    x.legend(loc='upper right')
+    x = ax[1]
+    j = np.arange(1, N + 1)
+    x.loglog(j, np.abs(m), color=S.MP, lw=1.2, label='slope null $|R\\,s_0|$')
+    x.loglog(j, np.abs(mean['iir2']), '.', color=S.MO, ms=3, label='E2E static residual, no slope null')
+    x.loglog(j, np.abs(mean['iir2_sn']), '.', color=S.MB, ms=3, label='E2E static residual, slope null')
+    x.set(xlabel='KL mode', ylabel='Amplitude [nm]', xlim=(0.9, N * 1.05), ylim=(1e-2, 300),
+          title=f'Slope null modes: {np.sqrt((m ** 2).sum()):.1f} nm rms ({np.sqrt(((m / og) ** 2).sum()):.1f} nm / OG)')
+    x.legend(loc='upper right', fontsize='small', ncol=1)
+    for k, dx, dy in ((4, 3, 3), (9, 8, -6), (17, 6, 2), (71, 5, 0)):
+        x.annotate(f'{k + 1}', (k + 1, abs(m[k])), xytext=(dx, dy), textcoords='offset points', fontsize='small', color=S.MP)
+    f.tight_layout()
+    S.save(f, 's_e2e_iir2_null')
+
+
 if __name__ == '__main__':
-    dict(design=design, check=check, run=run, analyse=analyse, figure=figure, budget=budget)[sys.argv[1]]()
+    dict(design=design, check=check, run=run, analyse=analyse, figure=figure, budget=budget, nullfig=nullfig)[sys.argv[1]]()

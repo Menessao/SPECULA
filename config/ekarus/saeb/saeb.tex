@@ -20,12 +20,11 @@
 
 % ---------------------------------------------------------------
 % Error-budget diagram (slides "Error budget, Arcetri style!")
-% overlay 1: inputs (+ vibrations), legend      overlay 7: noise
-% overlay 2: KL covariance                       overlay 8: aliasing spectra
-% overlay 3: fitting                             overlay 9: PC IM
-% overlay 4: disturbance spectra                 overlay 10: optical gains
-% overlay 5: E2E aliasing power, I, thrp         overlay 11: totals + optional terms
-% overlay 6: IM, Rec
+% overlay 1: inputs (+ vibrations), legend      overlay 6: aliasing spectra
+% overlay 2: KL covariance + fitting             overlay 7: PC IM
+% overlay 3: disturbance spectra                 overlay 8: optical gains
+% overlay 4: E2E aliasing power, I, thrp         overlay 9: totals + optional terms
+% overlay 5: IM, Rec, noise
 % ---------------------------------------------------------------
 \tikzset{
   inp/.style={fill=navy,text=white,minimum width=17mm,minimum height=8.6mm,inner sep=1pt,
@@ -47,9 +46,9 @@
 
 % columns (x, mm): inputs 0.5-17.5, KL / IM / PC IM 22-38, E2E / Rec 41-59, terms 63-130, totals 132-145
 % rows (y, mm): fitting 0, disturbance -10, aliasing -20, noise -30, optical gains -40
-\newcommand{\ebpop}[2]{% y of the top edge (diagram units), image (80 mm wide)
+\newcommand{\ebpop}[3][104.3]{% [x of the centre], y of the top edge (diagram units), image (80 mm wide)
   \begin{pgfinterruptboundingbox}% popups never move the diagram
-  \node[anchor=north,draw=navy,line width=0.6pt,fill=white,inner sep=0.8mm] at (104.3,#1) {\includegraphics[width=80mm]{#2.png}};
+  \node[anchor=north,draw=navy,line width=0.6pt,fill=white,inner sep=0.8mm] at (#1,#2) {\includegraphics[width=80mm]{#3.png}};
   \end{pgfinterruptboundingbox}}
 \newcommand{\ebdiagram}{%
 \begin{tikzpicture}[x=1mm,y=1.18mm]
@@ -66,21 +65,19 @@
     \draw[bus] (sys.east) -- (20,-2) -- (20,-20.5) -- ($(tur.east)+(0,1.5)$);
     \draw[bus] (dm.east) -- (20,-12);
     \draw[wire] (20,-5) -- (kl.west);
-  }
-  \onslide<3->{
     \termbox{fit}{0}{Fitting}{total turbulence $-$ what the $N$ modes remove}
     \node[anchor=east,font=\scriptsize] at ($(fit.east)+(-2,1.2)$) {$\sigma^2_{\mathrm{fit}}=\sigma^2_{\phi}-\sum_{j\le N}\sigma^2_{\phi,j}$};
     \draw[bus] (kl.east) -- (41,-5);
     \draw[wire] (41,-5) |- (fit.west);
   }
-  \onslide<4->{
+  \onslide<3->{
     \termbox{dist}{-10}{Disturbance spectra}{($C_n^2$, wind, vibrations, KL)\enspace + cross-spectra}
     \draw[bus] (kl.east) -- (41,-5);
     \draw[wire] (41,-5) |- ($(dist.west)+(0,1.5)$);
     % turbulence (temporal: Cn2, wind, vibrations) straight to the spectra
     \draw[wire] (tur.east) -- (38.5,-22) |- ($(dist.west)+(0,-1.8)$);
   }
-  \onslide<5->{
+  \onslide<4->{
     \node[e2eb,minimum width=20.5mm,minimum height=11.9mm] (e2e) at (50.3,-24.05) {};
     \node[ell,draw=none,fill=none] (apow) at (50.3,-21.4) {Aliasing power};
     \draw[e2e,line width=0.5pt,fill=white] (apow) ellipse [x radius=9.2mm, y radius=2.1mm];
@@ -93,28 +90,26 @@
     \draw[wire] ($(tur.east)+(0,-1.5)$) -- (e2e.west |- 0,-23.5);
     \draw[wire] ($(wfs.east)+(0,3)$) -- (19,-33) |- (e2e.west |- 0,-27.4);
   }
-  \onslide<6->{
+  \onslide<5->{
     \node[mid,minimum height=6.5mm] (im)  at (31.5,-33) {IM\\[-0.4mm]\textnormal{\tiny KL modes}};
     \node[mid,minimum width=17mm,minimum height=6.5mm] (rec) at (49.5,-33) {Rec\\[-0.4mm]\textnormal{\tiny pseudo-inverse}};
     \draw[wire] (wfs.east |- 0,-34.6) -- (im.west |- 0,-34.6);
     \draw[wire] (im.east) -- (rec.west);
-  }
-  \onslide<7->{
     \termbox{noise}{-30}{Noise}{($N_{ph}$, RON, Rec, $I$, thrp)\enspace full covariance}
     \node[anchor=east,font=\scriptsize] at ($(noise.east)+(-2,1.2)$)
       {$\Sigma_n = R\,\mathrm{diag}\big(\mathbf I\,N_{ph}+\sigma^2_{\mathrm{RON}}\big)\,R^{T}/N_{ph}^2$};
     \draw[wire] (ithrE) -- (noise.west |- ithrE);
     \draw[wire,rounded corners=0.3mm] (rec.east) -- ++(1.5,0) |- ($(noise.west)+(0,-1.8)$);
   }
-  \onslide<8->{
+  \onslide<6->{
     \termbox{alias}{-20}{Aliasing spectra}{power: E2E;\enspace shape: analytical\enspace+ cross-spectra}
     \draw[wire] (apowE) -- (alias.west |- apowE);
   }
-  \onslide<9->{
+  \onslide<7->{
     \node[e2eb] (pc) at (31.5,-43) {PC IM\\[-0.4mm]\textnormal{\tiny around a residual}};
     \draw[wire] ($(wfs.east)+(0,-2.5)$) -- (19,-38.5) |- (pc.west);
   }
-  \onslide<10->{
+  \onslide<8->{
     \termbox{og}{-40}{Optical gains}{(seeing, $N_{\mathrm{modes}}$, $r_{\mathrm{mod}}$):\enspace noise $+$ aliasing $\times\,1/OG^2$}
     \node[anchor=east,font=\scriptsize] at ($(og.east)+(-9,1.6)$) {$OG=\mathrm{diag}\big(R\cdot IM_{PC}\big)$};
     \node[anchor=east,inner sep=0pt] at ($(og.east)+(-1.5,0)$)
@@ -122,7 +117,7 @@
     \draw[wire,rounded corners=0.3mm] ($(rec.east)+(1.5,0)$) |- ($(og.west)+(0,2)$);
     \draw[wire] (pc.east) -- (og.west |- pc.east);
   }
-  \onslide<11->{
+  \onslide<9->{
     \node[fill=navy,text=white,minimum width=13mm,minimum height=9.8mm,anchor=west,font=\small]
       (sfit) at (132,0) {$\sigma^2_{\mathrm{fit}}$};
     \node[fill=teal,text=white,minimum width=13mm,anchor=north west,font=\small,
@@ -132,13 +127,12 @@
     \node[draw=muted,dashed,minimum width=13mm,minimum height=6.2mm,anchor=north west,font=\footnotesize] at (132,-45.6) {$\sigma^2_{\mathrm{aniso}}$};
   }
   % popups: one image per step, in the area still empty at that step (drawn last, on top)
-  \only<2>{\ebpop{-15.5}{eb_kl}}
-  \only<3>{\ebpop{-15.5}{eb_fit}}
-  \only<4>{\ebpop{-15.5}{eb_dist}}
-  \only<5>{\ebpop{-15.5}{eb_e2e}}
-  \only<7>{\ebpop{5.5}{eb_noise}}
-  \only<8>{\ebpop{-25.2}{eb_alias}}
-  \only<10>{\ebpop{5.5}{eb_og}}
+  \only<2>{\ebpop[88]{-9}{eb_kl}}
+  \only<3>{\ebpop{-15.5}{eb_dist}}
+  \only<4>{\ebpop{-15.5}{eb_e2e}}
+  \only<5>{\ebpop{13}{eb_noise}}
+  \only<6>{\ebpop{-25.2}{eb_alias}}
+  \only<8>{\ebpop{5.5}{eb_og}}
   % legend, bottom left
   \node[draw=navy,minimum size=2.4mm,inner sep=0pt] (l1) at (1.7,-50) {};
   \node[right=0.8mm of l1,font=\tiny,text=muted] (t1) {analytical};
@@ -194,8 +188,8 @@
   \end{tikzpicture}\par\vspace{3mm}}
 \begin{frame}{Outline}
 \vspace{2mm}
-\outcard{1}{Error budget}{e2e}{\outitem{Recipe}{inputs to error terms}\outitem{Temporal spectra}{turbulence and aliasing}\outitem{Error terms}{fitting, noise, aliasing, loop}\outitem{Contrast}{coronagraphic PSF, E2E check}}\hfill
-\outcard{2}{Applications}{teal}{\outitem{Controllers}{Wiener bound, vibrations, contrast}\outitem{OG estimation}{two probes, whole curve}\outitem{Multiple WFS}{fusion, cascading, contrast}}\hfill
+\outcard{1}{Error budget}{e2e}{\outitem{Recipe}{inputs to error terms}\outitem{Error terms}{fitting, noise, aliasing, loop}\outitem{Temporal spectra}{turbulence and aliasing}\outitem{Optical gains}{fixed point, two probes}}\hfill
+\outcard{2}{Applications}{teal}{\outitem{Gain optimization}{Wiener bound, vibrations}\outitem{Coronagraphic PSF}{contrast, E2E check}\outitem{Sensor fusion}{multiple WFS, cascading, contrast}}\hfill
 \outcard{3}{Conclusions}{leaf}{\outitem{Perspectives}{AR vs VAR, DM dynamics}}
 \end{frame}
 
@@ -260,27 +254,9 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
 \end{columns}
 \end{frame}
 
-\begin{frame}<1-11>{Error budget}{Arcetri style}
+\begin{frame}<1-9>{Error budget}{Arcetri style}
 \vspace{2mm}\centering
 \ebdiagram
-\end{frame}
-
-\begin{frame}{The importance of spectra \dots}{$1.5''$ seeing}
-\vspace{2mm}\centering
-\includegraphics[width=144mm]{s11_fig.png}\par\vspace{0.5mm}
-\begin{minipage}{0.5\linewidth}\centering\fnote{$\circ$: $0.3\,(n+1)\,\bar V/D$,\enspace $n$: radial order,\enspace $\bar V$: $C_n^2$-weighted wind speed}\end{minipage}\hfill\null
-\refline{\textbf{Conan+1995}, Wave-front temporal spectra in high-resolution imaging through turbulence}
-\end{frame}
-
-\begin{frame}{\dots\ and cross-spectra}{tilt with other modes}
-\vspace{2mm}\centering
-\includegraphics[width=144mm]{s12_fig.png}
-\refline{\textbf{Plantet+2022}, Spatio-temporal statistics of the turbulent Zernike coefficients and piston-removed phase from two distinct beams}
-\end{frame}
-
-\begin{frame}{Spectra vs conditions}
-\vspace{2mm}\centering
-\includegraphics[width=144mm]{s13_fig.png}
 \end{frame}
 
 \begin{frame}{Fitting}
@@ -340,7 +316,7 @@ S_{a,j}(f)=c_j\sum_l\frac{w_l}{v_l}\int dk_\perp\,|\hat q_j(\mathbf k)|^2\,W_\ph
 \column{0.5\textwidth}
 \begin{barblock}\bt\raggedright
 \textbf{shape}: linear model \eqref{eq:alias}, frozen flow\par\vspace{0.6mm}
-\textbf{power}: pyramid E2E, 3000 screens, first $N$ modes removed\enspace$\to$\enspace$c_j$ (median 0.93)\par\vspace{0.6mm}
+\textbf{power}: pyramid E2E, 3000 screens, first $N$ modes removed\enspace$\to$\enspace$c_j$\par\vspace{0.6mm}
 {\nt\color{muted}$\mathcal M$: zonal IM (phase pixels $\to$ signals);\enspace$R_j$: row $j$ of Rec;\enspace$K_j$: mode $j$;\enspace$w_l,v_l$: layer weight, wind}
 \end{barblock}
 \end{columns}
@@ -349,19 +325,37 @@ S_{a,j}(f)=c_j\sum_l\frac{w_l}{v_l}\int dk_\perp\,|\hat q_j(\mathbf k)|^2\,W_\ph
 \refline{\textbf{Agapito+2019}, Elephants, goldfishes and SOUL: a dissertation on forgetfulness and control systems}
 \end{frame}
 
-\begin{frame}{Optical gains in the budget}
+\begin{frame}{The importance of spectra \dots}{$1.5''$ seeing}
+\vspace{2mm}\centering
+\includegraphics[width=144mm]{s11_fig.png}\par\vspace{0.5mm}
+\begin{minipage}{0.5\linewidth}\centering\fnote{$\circ$: $0.3\,(n+1)\,\bar V/D$,\enspace $n$: radial order,\enspace $\bar V$: $C_n^2$-weighted wind speed}\end{minipage}\hfill\null
+\refline{\textbf{Conan+1995}, Wave-front temporal spectra in high-resolution imaging through turbulence}
+\end{frame}
+
+\begin{frame}{\dots\ and cross-spectra}{tilt with other modes}
+\vspace{2mm}\centering
+\includegraphics[width=144mm]{s12_fig.png}
+\refline{\textbf{Plantet+2022}, Spatio-temporal statistics of the turbulent Zernike coefficients and piston-removed phase from two distinct beams}
+\end{frame}
+
+\begin{frame}{Spectra vs conditions}
+\vspace{2mm}\centering
+\includegraphics[width=144mm]{s13_fig.png}
+\end{frame}
+
+\begin{frame}{Optical gains}
 \vspace{1mm}\centering
 \includegraphics[width=135mm]{s17_fig.png}\par\vfill
 \begin{minipage}{0.94\linewidth}\bt
 \begin{barblock}
 Compensating OG amplifies noise and aliasing by $1/OG$ in amplitude, $1/OG^2$ in variance.\par
-Crosstalk is small: off-diagonal terms are a median $6\times10^{-4}$ of the diagonal. Only the diagonal enters the budget.
+Crosstalk is small (off-diagonal terms $<10^{-3}$ diagonal). Only the diagonal enters the budget.
 \end{barblock}
 \end{minipage}
 \vspace{2mm}
 \end{frame}
 
-\begin{frame}{Optical gains and residual}{a fixed point}
+\begin{frame}{Optical gain estimation}{from residual and seeing}
 \vspace{6mm}\centering\small
 $\displaystyle \sigma^2_{(i)}\;\xrightarrow{\;\text{OG table (seeing, residual)}\;}\;OG_{(i+1)}\;\xrightarrow{\;\text{noise + aliasing}\,\times 1/OG^2,\ \text{controller re-optimised}\;}\;\sigma^2_{(i+1)}$\par\vspace{6mm}
 \begin{columns}[T,onlytextwidth]
@@ -379,6 +373,14 @@ Converged after \textbf{2--3 iterations}: the loop residual depends only weakly 
 \end{barblock}
 \end{columns}
 \refline{\textbf{Fetick+2026}, Modelling Fourier filtering wavefront sensors for power spectral density-based methods: the AOPERA tool}
+\end{frame}
+
+\begin{frame}{Optical gain estimation}{from two probes}
+\centering\small\vspace{4mm}
+$\displaystyle Y-\mathbf{1}\,\overline{\mathbf{OG}}^{T}=U\,S\,V^{T}=\sum_k s_k\,\mathbf{u}_k\mathbf{v}_k^{T},\qquad \widehat{\mathbf{OG}}=\overline{\mathbf{OG}}+\underbrace{V_r\,V_{r,p}^{-1}}_{W}\big(\mathbf{OG}_p-\overline{\mathbf{OG}}_p\big)$\par\vspace{1mm}
+{\nt\color{muted}$Y$: 12 OG curves (3 seeings $\times$ 4 residuals) over 350 KL modes;\enspace $\mathbf v_k$: modal shapes;\enspace $p$: probed modes (KL 80, 300);\enspace $V_{r,p}$: rows of $V_r=[\mathbf v_1\,\mathbf v_2]$ at $p$}\par\vspace{2mm}
+\includegraphics[width=136mm]{s25_fig.png}
+\refline{\textbf{Esposito+2020}, On-sky correction of non-common path aberration with the pyramid wavefront sensor}
 \end{frame}
 
 \begin{frame}{Closed-loop term}{lag, aliasing, noise}
@@ -415,6 +417,46 @@ $S_p$: measured samples, folded\par
 $\Xi$: samples $\times$ phase (backup)
 \end{barblock}
 \end{columns}
+\end{frame}
+
+% =================================================================
+% 02  APPLICATIONS
+% =================================================================
+\divider{teal}{Applications}
+
+\begin{frame}{Gain optimization}{vs the Wiener bound}
+\vspace{2mm}
+{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
+\centering
+\includegraphics[width=144mm]{s32_fig.png}
+\end{frame}
+
+\newcommand{\ctrltab}[2]{% #1 = 1: IIR6 column (backup); #2: overlay of the vibration row
+  {\scriptsize\renewcommand{\arraystretch}{1.15}
+  \ifnum#1=1 \def\ctpre{@{}l@{\hspace{4mm}}rrrr@{}}\else\def\ctpre{@{}l@{\hspace{4mm}}rrr@{}}\fi
+  \expandafter\tabular\expandafter{\ctpre}
+  \toprule
+  $\sigma_{\mathrm{loop}}$ [nm] & leaky & IIR2 & \ifnum#1=1 \textcolor{red!70!black}{IIR6} &\fi Wiener\\\midrule
+  tip, 1000 phot/ms/subap & 9.13 & 4.19 & \ifnum#1=1 -- &\fi \textbf{4.05}\\
+  \uncover<#2->{tip + vibrations} & \uncover<#2->{16.9} & \uncover<#2->{12.1} & \ifnum#1=1 \textbf{9.04} &\fi \uncover<#2->{\textbf{7.50}}\\\bottomrule
+  \endtabular}}
+\begin{frame}<1-2>{Optimal controller}{low order mode\only<2>{ (vibrations)}}
+\vspace{2mm}\centering
+\only<1>{\includegraphics[width=134mm]{s27_fig.png}}%
+\only<2>{\includegraphics[width=134mm]{s28_fig_noiir6.png}}\par\vspace{3mm}
+\ctrltab{0}{2}\par\vspace{1.5mm}
+\uncover<2>{{\nt\color{muted}vibrations: 45\,Hz, 20\,nm rms;\enspace 100\,Hz, 10\,nm rms (damping 1\,\%)}}
+\end{frame}
+
+\begin{frame}{Optimal controller}{high order mode}
+\vspace{2mm}\centering
+\includegraphics[width=134mm]{s28_kl200.png}\par\vspace{3mm}
+{\scriptsize\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}l@{\hspace{4mm}}rrrr@{}}
+\toprule
+$\sigma_{\mathrm{loop}}$ [nm] & leaky & IIR2 & IIR3 & Wiener\\\midrule
+KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
+\end{tabular}}
 \end{frame}
 
 \newcommand{\step}[4]{% badge colour, number, title, content
@@ -462,13 +504,13 @@ $\Xi$: samples $\times$ phase (backup)
 
 \begin{frame}{Budget vs end-to-end}{leaky, $1.5''$, 100 phot/ms/subap}
 \vspace{1mm}\centering
-\includegraphics[width=144mm]{s_e2e_leaky.png}\par\vspace{1mm}
-{\nt\color{muted}SPECULA 5\,s;\enspace $40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace leaky gains and leaks from the budget;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+\includegraphics[width=144mm]{s_e2e_leaky_sn.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 5\,s;\enspace $40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace leaky from the budget;\enspace slope null subtracted;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
 {\scriptsize\renewcommand{\arraystretch}{1.12}
 \begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
-E2E & 53.1 & 2.00e-3 & 1.03e-3 & 4.91e-4 & 3.35e-4 & 2.14e-4 & 1.20e-4\\
+E2E & 52.6 & 1.92e-3 & 1.02e-3 & 4.91e-4 & 3.34e-4 & 2.14e-4 & 1.20e-4\\
 budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\
 budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-4\\\bottomrule
 \end{tabular}}
@@ -476,70 +518,16 @@ budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-
 
 \begin{frame}{Budget vs end-to-end}{IIR2, $1''$, 1000 phot/ms/subap}
 \vspace{1mm}\centering
-\includegraphics[width=144mm]{s_e2e_iir2.png}\par\vspace{1mm}
-{\nt\color{muted}SPECULA 20\,s;\enspace same system;\enspace IIR2 coefficients from the budget (at the converged OG of $1''$);\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+\includegraphics[width=144mm]{s_e2e_iir2_sn.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 20\,s;\enspace same system;\enspace IIR2 coefficients from the budget (at the converged OG of $1''$);\enspace slope null subtracted;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
 {\scriptsize\renewcommand{\arraystretch}{1.12}
 \begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
-E2E & 23.5 & 3.01e-4 & 1.65e-4 & 1.11e-4 & 8.91e-5 & 1.01e-4 & 6.37e-5\\
+E2E & 22.6 & 2.17e-4 & 1.63e-4 & 1.10e-4 & 8.84e-5 & 1.01e-4 & 6.35e-5\\
 budget & 23.3 & 2.68e-4 & 1.86e-4 & 1.17e-4 & 8.85e-5 & 1.01e-4 & 6.77e-5\\\bottomrule
 \end{tabular}}\par\vspace{1mm}
-{\nt Within 12\,\% from 2 to 16\,$\lambda/D$. Not in the budget: a \textbf{static} 6.5\,nm from the slope null ($-R\,s_0/OG$, KL 5, 18, 10).}
-\end{frame}
-
-% =================================================================
-% 02  APPLICATIONS
-% =================================================================
-\divider{teal}{Applications}
-
-\begin{frame}{Gain optimization}{vs the Wiener bound}
-\vspace{2mm}
-{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
-\centering
-\includegraphics[width=144mm]{s32_fig.png}
-\end{frame}
-
-\newcommand{\ctrltab}[2]{% #1 = 1: IIR6 column (backup); #2: overlay of the vibration row
-  {\scriptsize\renewcommand{\arraystretch}{1.15}
-  \ifnum#1=1 \def\ctpre{@{}l@{\hspace{4mm}}rrrr@{}}\else\def\ctpre{@{}l@{\hspace{4mm}}rrr@{}}\fi
-  \expandafter\tabular\expandafter{\ctpre}
-  \toprule
-  $\sigma_{\mathrm{loop}}$ [nm] & leaky & IIR2 & \ifnum#1=1 \textcolor{red!70!black}{IIR6} &\fi Wiener\\\midrule
-  tip, 1000 phot/ms/subap & 9.13 & 4.19 & \ifnum#1=1 -- &\fi \textbf{4.05}\\
-  \uncover<#2->{tip + vibrations} & \uncover<#2->{16.9} & \uncover<#2->{12.1} & \ifnum#1=1 \textbf{9.04} &\fi \uncover<#2->{\textbf{7.50}}\\\bottomrule
-  \endtabular}}
-\begin{frame}<1-2>{Optimal controller}{low order mode\only<2>{ (vibrations)}}
-\vspace{2mm}\centering
-\only<1>{\includegraphics[width=134mm]{s27_fig.png}}%
-\only<2>{\includegraphics[width=134mm]{s28_fig_noiir6.png}}\par\vspace{3mm}
-\ctrltab{0}{2}\par\vspace{1.5mm}
-\uncover<2>{{\nt\color{muted}vibrations: 45\,Hz, 20\,nm rms;\enspace 100\,Hz, 10\,nm rms (damping 1\,\%)}}
-\end{frame}
-
-\begin{frame}{Optimal controller}{high order mode}
-\vspace{2mm}\centering
-\includegraphics[width=134mm]{s28_kl200.png}\par\vspace{3mm}
-{\scriptsize\renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}l@{\hspace{4mm}}rrrr@{}}
-\toprule
-$\sigma_{\mathrm{loop}}$ [nm] & leaky & IIR2 & IIR3 & Wiener\\\midrule
-KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
-\end{tabular}}
-\end{frame}
-
-\begin{frame}{Contrast}{controllers}
-\vspace{3mm}\centering
-\includegraphics[width=124mm]{s33_ctrl.png}\par\vspace{0.5mm}
-\cfgline
-\end{frame}
-
-\begin{frame}{Optical gain estimation}{OG2: two probes, whole curve}
-\centering\small\vspace{4mm}
-$\displaystyle Y-\mathbf{1}\,\overline{\mathbf{OG}}^{T}=U\,S\,V^{T}=\sum_k s_k\,\mathbf{u}_k\mathbf{v}_k^{T},\qquad \widehat{\mathbf{OG}}=\overline{\mathbf{OG}}+\underbrace{V_r\,V_{r,p}^{-1}}_{W}\big(\mathbf{OG}_p-\overline{\mathbf{OG}}_p\big)$\par\vspace{1mm}
-{\nt\color{muted}$Y$: 12 OG curves (3 seeings $\times$ 4 residuals) over 350 KL modes;\enspace $\mathbf v_k$: modal shapes;\enspace $p$: probed modes (KL 80, 300);\enspace $V_{r,p}$: rows of $V_r=[\mathbf v_1\,\mathbf v_2]$ at $p$}\par\vspace{2mm}
-\includegraphics[width=136mm]{s25_fig.png}
-\refline{\textbf{Esposito+2020}, On-sky correction of non-common path aberration with the pyramid wavefront sensor}
+{\nt Within 6\,\% beyond 5\,$\lambda/D$, budget 13--19\,\% pessimistic at 2--3\,$\lambda/D$;\enspace static residual 0.4\,nm (6.5\,nm without slope null: backup).}
 \end{frame}
 
 \begin{frame}{Multiple WFS}{the simplest case}
@@ -635,7 +623,7 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 \begin{barblock}\bt
 \textbf{Take-home messages}
 \begin{itemize}\setlength\itemsep{1.2mm}
-  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}: contrast matches E2E within 6--12\,\%
+  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}: contrast matches E2E within 6\,\% beyond 5\,$\lambda/D$ (conservative by $\le$19\,\% at 2--3\,$\lambda/D$)
   \item the temporal aspect lets us \textbf{optimise and compare controllers} against the Wiener bound: IIR2 3--18\,\%, leaky 20--74\,\% above it
   \item an accurate model of the \textbf{optical gains} gives the \textbf{whole curve from 2 probes}
   \item \textbf{noise and aliasing per sensor} determine the optimal \textbf{fusion rates}
@@ -660,28 +648,9 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 \end{frame}
 
 % =================================================================
-% BACKUP
+% BONUS
 % =================================================================
-\divider{muted}{Backup}
-
-\begin{frame}{The (real) DM is the limit}
-\vspace{3mm}
-\begin{columns}[T,onlytextwidth]
-\column{0.47\textwidth}\centering
-\includegraphics[height=43mm]{s22_Picture4.png}\par\raggedright
-\fcap{Contrast with perfect coronagraph and correction.}
-\column{0.5\textwidth}\centering
-\includegraphics[height=43mm]{s22_Picture6.png}\par\raggedright
-\fcap{Fitting PSDs for different influence functions.}
-\end{columns}
-\vspace{4mm}
-\begin{columns}[c,onlytextwidth]
-\column{0.55\textwidth}
-\begin{barblock}\bt Fitting is not perfect up to the DM cutoff: \emph{finite pupil, real IFs}\end{barblock}
-\column{0.4\textwidth}
-\refbox[\linewidth]{Berdeu+2023}{Analytical modelling of adaptive optics systems: role of the influence function}
-\end{columns}
-\end{frame}
+\divider{plum}{Bonus}
 
 \begin{frame}{What about diffraction?}{throughput}
 \begin{columns}[T,onlytextwidth]
@@ -705,25 +674,6 @@ Unmodulated pyWFS: \textbf{$\sim$50\%} of the flux falls outside the pupils, 10\
 \refbox[\linewidth]{Plantet+2015}{Revisiting the comparison between the Shack-Hartmann and the pyramid wavefront sensors via the Fisher information matrix}
 \end{columns}
 \end{frame}
-
-\begin{frame}{Optical gains}{a physical sensitivity loss}
-\vspace{2mm}
-\begin{columns}[c,onlytextwidth]
-\column{0.44\textwidth}
-\begin{barblock}\bt
-\begin{itemize}\setlength\itemsep{3mm}
-  \item The \textbf{gain} loss can be compensated, the \textbf{sensitivity} loss cannot: it is \emph{physical}
-  \item OG estimation is useful for \textbf{NCPA} and offsets\dots
-  \item \dots but \textbf{gain optimization} is required anyway: the optimal gain at $OG=0.5$ is \emph{not} twice the one at $OG=1$
-\end{itemize}
-\end{barblock}
-\column{0.53\textwidth}\centering
-\includegraphics[width=\linewidth]{s24_Picture6.png}\par\raggedright
-\fcap{Measured signal vs DL calibration.}\par\vspace{4mm}\centering
-\refbox[0.8\linewidth]{Deo+2019}{A telescope-ready approach for modal compensation of pyramid wavefront sensor optical gain}
-\end{columns}
-\end{frame}
-
 
 \begin{frame}{Real vs modelled spectra}{1/2}
 \centering
@@ -749,10 +699,25 @@ Wind directions redrawn per layer (20 draws, same speeds; band: min to max): mos
 \end{minipage}
 \end{frame}
 
-\begin{frame}{Contrast}{coronagraphic images, 10 phot/ms/subap}
-\vspace{3mm}\centering
-\includegraphics[width=144mm]{s33_coro.png}\par\vspace{2mm}
-{\nt\color{muted}Long-exposure raw contrast (perfect coronagraph), same systems as the fusion vs cascading slide; total residual in the titles.}
+\begin{frame}{Contrast}{fixed controllers: integrator vs IIR2}
+\vspace{1mm}\centering
+\includegraphics[width=144mm]{s33_multi_int.png}\par\vspace{1.5mm}
+\begin{minipage}[t]{0.5\linewidth}\vspace{0pt}\nt
+\begin{barblock}\raggedright
+As the fusion vs cascading slide, with \textbf{fixed controllers} optimised per mode at their converged OG ($|S|\le20$\,dB):\par
+\textbf{Single}: $40\times40$ alone (1\,kHz), pure integrator or IIR2\par
+\textbf{Cascade}: $40\times40$ integrator, then a $10\times10$ integrator (2\,kHz, unmodulated) on its residual
+\end{barblock}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.46\linewidth}\vspace{0pt}\centering
+{\scriptsize\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}l@{\hspace{3mm}}r@{\hspace{3mm}}r@{\hspace{3mm}}r@{}}
+\toprule
+$\sigma_{\mathrm{loop}}$ [nm] & single, int. & cascade, int. & single, IIR2\\\midrule
+1000 phot/ms/subap & 52.5 & 45.2 & \textbf{31.5}\\
+10 & 76.1 & 66.9 & \textbf{62.2}\\\bottomrule
+\end{tabular}}
+\end{minipage}
 \end{frame}
 
 \begin{frame}{How the Wiener bound is computed}{all causal}
@@ -796,6 +761,84 @@ $\displaystyle F(z)=\sum_{m=0}^{n-1}f_mz^{-m},\quad\mathbf f=\mathbf T_n^{-1}\,\
 \end{columns}
 \end{frame}
 
+% ---- older backup slides, kept as images (pages of the v6 deck) ----
+\newcommand{\oldslide}[3][1]{% [scale]{page}{extra drawing, in mm of the old page, y down from its top-left corner}
+{\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+\begin{tikzpicture}[remember picture,overlay]
+  \node[anchor=center,inner sep=0pt] at (current page.center)
+    {\includegraphics[width=#1\paperwidth,page=#2]{backup_old.pdf}};
+  \begin{scope}[shift={(current page.center)},x=#1mm,y=-#1mm,shift={(-80,-45)}]#3\end{scope}
+  \fill[white] ($(current page.south east)+(-12mm,0)$) rectangle ($(current page.south east)+(0,8mm)$);
+  \node[anchor=base east,font=\fontsize{6}{7}\selectfont\bfseries,text=teal]
+    at ($(current page.south east)+(-8mm,3.2mm)$) {\insertframenumber};
+\end{tikzpicture}
+\end{frame}}}
+% \oldtitle{right end}{bottom}{title}: hide the old title (mm of the old page) and set it higher
+\newcommand{\oldtitle}[3]{\fill[white] (6,10.2) rectangle (#1,#2);
+  \node[anchor=base west,inner sep=0pt,font=\fontsize{17}{20}\selectfont,text=black] at (7.4,9.4) {#3};}
+\definecolor{oldnavy}{RGB}{27,42,75}
+\oldslide{1}{}
+% old page number "39" printed over the corner of the navy box: white over it, then the rounded corner again
+\oldslide[0.86]{2}{\fill[white] (147.6,81.7) rectangle (153.5,89.6);
+  \fill[oldnavy] (147.2,81.3) -- (150.97,81.3) -- (150.97,83.97) arc[start angle=0,end angle=90,radius=2.4] -- (147.2,86.37) -- cycle;}
+\oldslide{3}{}
+
+% =================================================================
+% BACKUP
+% =================================================================
+\divider{muted}{Backup}
+
+\begin{frame}{The (real) DM is the limit}
+\vspace{3mm}
+\begin{columns}[T,onlytextwidth]
+\column{0.47\textwidth}\centering
+\includegraphics[height=43mm]{s22_Picture4.png}\par\raggedright
+\fcap{Contrast with perfect coronagraph and correction.}
+\column{0.5\textwidth}\centering
+\includegraphics[height=43mm]{s22_Picture6.png}\par\raggedright
+\fcap{Fitting PSDs for different influence functions.}
+\end{columns}
+\vspace{4mm}
+\begin{columns}[c,onlytextwidth]
+\column{0.55\textwidth}
+\begin{barblock}\bt Fitting is not perfect up to the DM cutoff: \emph{finite pupil, real IFs}\end{barblock}
+\column{0.4\textwidth}
+\refbox[\linewidth]{Berdeu+2023}{Analytical modelling of adaptive optics systems: role of the influence function}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Optical gains}{a physical sensitivity loss}
+\vspace{2mm}
+\begin{columns}[c,onlytextwidth]
+\column{0.44\textwidth}
+\begin{barblock}\bt
+\begin{itemize}\setlength\itemsep{3mm}
+  \item The \textbf{gain} loss can be compensated, the \textbf{sensitivity} loss cannot: it is \emph{physical}
+  \item OG estimation is useful for \textbf{NCPA} and offsets\dots
+  \item \dots but \textbf{gain optimization} is required anyway: the optimal gain at $OG=0.5$ is \emph{not} twice the one at $OG=1$
+\end{itemize}
+\end{barblock}
+\column{0.53\textwidth}\centering
+\includegraphics[width=\linewidth]{s24_Picture6.png}\par\raggedright
+\fcap{Measured signal vs DL calibration.}\par\vspace{4mm}\centering
+\refbox[0.8\linewidth]{Deo+2019}{A telescope-ready approach for modal compensation of pyramid wavefront sensor optical gain}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Contrast}{controllers}
+\vspace{3mm}\centering
+\includegraphics[width=124mm]{s33_ctrl.png}\par\vspace{0.5mm}
+\cfgline
+\end{frame}
+
+\begin{frame}{Contrast}{coronagraphic images, 10 phot/ms/subap}
+\vspace{3mm}\centering
+\includegraphics[width=144mm]{s33_coro.png}\par\vspace{2mm}
+{\nt\color{muted}Long-exposure raw contrast (perfect coronagraph), same systems as the fusion vs cascading slide; total residual in the titles.}
+\end{frame}
+
 \begin{frame}{Vibrations}{IIR6}
 \vspace{2mm}\centering
 \includegraphics[width=134mm]{s28_fig.png}\par\vspace{2mm}
@@ -823,28 +866,43 @@ $\displaystyle\widehat{OG}_j=\frac{\big|\,Y_j(f_p)\,\big|}{\delta\,\big|\mathrm{
 \end{columns}
 \end{frame}
 
-% ---- older backup slides, kept as images (pages of the v6 deck) ----
-\newcommand{\oldslide}[3][1]{% [scale]{page}{extra drawing, in mm of the old page, y down from its top-left corner}
-{\setbeamertemplate{footline}{}
-\begin{frame}[plain]
-\begin{tikzpicture}[remember picture,overlay]
-  \node[anchor=center,inner sep=0pt] at (current page.center)
-    {\includegraphics[width=#1\paperwidth,page=#2]{backup_old.pdf}};
-  \begin{scope}[shift={(current page.center)},x=#1mm,y=-#1mm,shift={(-80,-45)}]#3\end{scope}
-  \fill[white] ($(current page.south east)+(-12mm,0)$) rectangle ($(current page.south east)+(0,8mm)$);
-  \node[anchor=base east,font=\fontsize{6}{7}\selectfont\bfseries,text=teal]
-    at ($(current page.south east)+(-8mm,3.2mm)$) {\insertframenumber};
-\end{tikzpicture}
-\end{frame}}}
-% \oldtitle{right end}{bottom}{title}: hide the old title (mm of the old page) and set it higher
-\newcommand{\oldtitle}[3]{\fill[white] (6,10.2) rectangle (#1,#2);
-  \node[anchor=base west,inner sep=0pt,font=\fontsize{17}{20}\selectfont,text=black] at (7.4,9.4) {#3};}
-\definecolor{oldnavy}{RGB}{27,42,75}
-\oldslide{1}{}
-% old page number "39" printed over the corner of the navy box: white over it, then the rounded corner again
-\oldslide[0.86]{2}{\fill[white] (147.6,81.7) rectangle (153.5,89.6);
-  \fill[oldnavy] (147.2,81.3) -- (150.97,81.3) -- (150.97,83.97) arc[start angle=0,end angle=90,radius=2.4] -- (147.2,86.37) -- cycle;}
-\foreach \p in {3,...,7}{\oldslide{\p}{}}
+% ---- E2E check without slope null (pyramid reference slopes not subtracted) ----
+\begin{frame}{Budget vs end-to-end, no slope null}{leaky, $1.5''$, 100 phot/ms/subap}
+\vspace{1mm}\centering
+\includegraphics[width=144mm]{s_e2e_leaky.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 5\,s;\enspace $40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace leaky gains and leaks from the budget;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+{\scriptsize\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
+\toprule
+ & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
+E2E & 53.1 & 2.00e-3 & 1.03e-3 & 4.91e-4 & 3.35e-4 & 2.14e-4 & 1.20e-4\\
+budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\
+budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-4\\\bottomrule
+\end{tabular}}
+\end{frame}
+
+\begin{frame}{Budget vs end-to-end, no slope null}{IIR2, $1''$, 1000 phot/ms/subap}
+\vspace{1mm}\centering
+\includegraphics[width=144mm]{s_e2e_iir2.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 20\,s;\enspace same system;\enspace IIR2 coefficients from the budget (at the converged OG of $1''$);\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+{\scriptsize\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
+\toprule
+ & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
+E2E & 23.5 & 3.01e-4 & 1.65e-4 & 1.11e-4 & 8.91e-5 & 1.01e-4 & 6.37e-5\\
+budget & 23.3 & 2.68e-4 & 1.86e-4 & 1.17e-4 & 8.85e-5 & 1.01e-4 & 6.77e-5\\\bottomrule
+\end{tabular}}\par\vspace{1mm}
+{\nt Within 12\,\% from 2 to 16\,$\lambda/D$. Not in the budget: a \textbf{static} 6.5\,nm from the slope null ($-R\,s_0/OG$, KL 5, 18, 10).}
+\end{frame}
+
+\begin{frame}{Slope null}{IIR2, $1''$, 1000 phot/ms/subap}
+\vspace{1mm}\centering
+\includegraphics[width=144mm]{s_e2e_iir2_null.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 20\,s;\enspace $s_0$: turbulence-averaged slope null (aliasing calibration, $1''$);\enspace static residual: E2E mean after 0.5\,s}\par\vspace{2mm}
+{\nt Without the null the loop settles at $-R\,s_0/OG$ (6.5\,nm, KL 5, 18, 10, 72): the bump at 2--3\,$\lambda/D$.\enspace With it: 0.4\,nm.}
+\end{frame}
+
+\foreach \p in {4,...,7}{\oldslide{\p}{}}
 \oldslide{8}{\oldtitle{43}{12.9}{Intersampling effect}}
 \oldslide{9}{\oldtitle{75}{16.7}{Cascading = sub-optimal?}\fill[yellow,opacity=0.45,blend mode=multiply] (67.26,40.03) rectangle (78.44,42.27) (7.62,42.37) rectangle (78.44,44.50) (7.62,44.60) rectangle (41.15,46.74) (39.12,53.54) rectangle (78.44,55.78) (7.62,55.88) rectangle (78.44,58.01) (7.62,58.01) rectangle (67.46,60.15) (9.25,64.01) rectangle (63.80,66.24) (41.25,68.38) rectangle (72.95,70.41) (49.07,70.82) rectangle (77.42,72.95) (6.60,72.95) rectangle (59.33,75.08) (82.50,57.51) rectangle (156.57,59.44) (82.50,59.33) rectangle (151.79,61.26) (116.43,61.57) rectangle (156.46,63.50) (82.50,63.40) rectangle (111.96,65.23) (132.08,66.95) rectangle (156.36,68.78) (82.60,68.68) rectangle (156.36,70.61) (82.50,70.41) rectangle (91.24,72.34);}
 \oldslide{10}{\oldtitle{64}{16.8}{Cascading AO vs iAO}}

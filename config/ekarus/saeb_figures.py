@@ -105,11 +105,16 @@ def npix(n):
 
 
 @lru_cache(None)
-def noise0(n, phi, ron=RON):
+def noise_terms(n, phi, ron=RON, rm=RMOD):
+    """Per-mode (shot, read) noise variances [nm^2 per frame] at unit optical gain; phi: detected phot/ms, all the detector."""
+    R2 = fits.getdata(f'{CAL}/rec/pyr{rm:.1f}_{n}x{n}_{NM[n]}modes.fits', 1).astype(float) ** 2
+    ph, fl = cal('aliasing', tag(n, rm=rm) + '_slopes_null.fits'), phi / FS * 1000 * inpupil(n, rm=rm) / npix(n)
+    return R2 @ ph / fl, R2.sum(1) * ron / fl ** 2
+
+
+def noise0(n, phi, ron=RON, rm=RMOD):
     """Per-mode noise variance [nm^2 per frame] at unit optical gain; phi: detected phot/ms, all the detector."""
-    R2 = fits.getdata(f'{CAL}/rec/pyr{RMOD:.1f}_{n}x{n}_{NM[n]}modes.fits', 1).astype(float) ** 2
-    ph, fl = cal('aliasing', tag(n) + '_slopes_null.fits'), phi / FS * 1000 * inpupil(n) / npix(n)
-    return R2 @ ph / fl + R2.sum(1) * ron / fl ** 2
+    return sum(noise_terms(n, phi, ron, rm))
 
 
 @lru_cache(None)
@@ -557,7 +562,7 @@ def fig_s39():
 
 
 # ------------------------------------------------------------------------------------------------ error-budget build-up popups
-POP = dict(kl=(80, 41), fit=(80, 41), dist=(80, 41), e2e=(80, 41), noise=(80, 34), alias=(80, 32), og=(80, 44))   # mm on the slide
+POP = dict(kl=(80, 41), dist=(80, 41), e2e=(80, 41), noise=(80, 44), alias=(80, 32), og=(80, 44))   # mm on the slide
 
 
 def _kl_maps(fig, js):
@@ -584,19 +589,6 @@ def fig_eb_pop():
     ax.set(xlabel='KL mode j', ylabel='$\\sigma^2_{\\phi,j}$ [nm$^2$]', title='Turbulence variance per KL mode', xlim=(1, NM[40]))
     _kl_maps(sr, (1, 5, 41, 301))
     save(f, 'eb_kl')
-    # fitting
-    v = fitting_variance()
-    N = np.arange(1, len(v) + 1)
-    f, ax = fig_mm(*POP['fit'])
-    ax.loglog(N, np.sqrt(v), color=MB, lw=1.6)
-    n0 = NM[40]
-    ax.plot(n0, np.sqrt(v[n0 - 1]), 'o', color=MO, ms=5)
-    ax.annotate(f'N = {n0}: {np.sqrt(v[n0 - 1]):.0f} nm', (n0, np.sqrt(v[n0 - 1])), xytext=(-20, 32),
-                textcoords='offset points', ha='right', color=MO, arrowprops=dict(arrowstyle='-', color=MO, lw=0.7))
-    ax.set(xlabel='Number of corrected KL modes N', ylabel='$\\sigma_{fit}$ [nm rms]', title='Fitting error, 1.5″', xlim=(1, len(v)))
-    ax.set_yticks([50, 100, 200, 500], ['50', '100', '200', '500'])
-    ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-    save(f, 'eb_fit')
     # disturbance spectra (tip with the illustrative vibrations)
     f, ax = fig_mm(*POP['dist'])
     nu = sp.nu
@@ -622,12 +614,17 @@ def fig_eb_pop():
     ax.set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Aliasing variance per mode', xlim=(1, NM[40]))
     ax.legend(loc='upper right', fontsize=8.5)
     save(f, 'eb_e2e')
-    # noise
-    f, ax = fig_mm(*POP['noise'])
-    for p, c in zip(SUB * np.array([1e3, 1e2, 1e1, 1.0]), SEQ):
-        ax.loglog(j, noise0(40, p), color=c, label=f'{p / SUB:.0f}')
-    ax.set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Noise per mode, 40×40', xlim=(1, NM[40]))
-    ax.legend(title='phot/ms/subap', loc='center left', bbox_to_anchor=(1.0, 0.5), handlelength=1.2)
+    # noise: shot (left) and read (right) noise per mode vs modulation, 40x40 at 100 phot/ms/subap
+    f, ax = fig_mm(*POP['noise'], 1, 2, sharey=True)
+    for rm, c in zip((0, 1, 2, 3, 5), (MB, MO, MY, MP, MG)):
+        sh, rd = noise_terms(40, PHI['mid'], rm=float(rm))
+        ax[0].loglog(j, sh, color=c, label=f'{rm}')
+        ax[1].loglog(j, rd, color=c)
+    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Shot noise', xlim=(1, NM[40]))
+    ax[1].set(xlabel='KL mode', title='Read noise, 0.4 e$^-$', xlim=(1, NM[40]))
+    ax[1].legend(*ax[0].get_legend_handles_labels(), title='$r_{mod}$ [$\\lambda/D$]', ncol=3, loc='upper right',
+                 fontsize=8.5, handlelength=1.2, columnspacing=0.8)
+    f.suptitle('40×40, 100 phot/ms/subap', fontsize=9, color=GREY)
     save(f, 'eb_noise')
     # aliasing spectra (analytical, calibrated power): a low- and a high-order mode, three samplings
     f, ax = fig_mm(*POP['alias'], 1, 2, sharey=True)
@@ -1269,6 +1266,28 @@ def fig_s31():
     ax[1].set_ylim(0.6, None)
     ax[1].legend(loc='lower left', fontsize=8, handlelength=1.4, labelspacing=0.25)
     save(f, 's31_fig')
+
+
+def fig_s33_int():
+    """backup of s33_multi with fixed controllers: 40x40 alone with an optimised pure integrator, cascade with
+    integrators in both stages (10x10 at 2 kHz, rMod 0), 40x40 alone with IIR2."""
+    import saeb_multi as MU
+    H, fit, dl, prof, r = halos()
+    P = np.array([prof(h) for h in H])
+    pf = prof(fit)
+    f, ax = fig_mm(144, 48, 1, 2, sharey=True)
+    for x, p in zip(ax, (PHI['hi'], PHI['lo'])):
+        J40, Jc = MU.cascade_ctrl(p, 'int')
+        J2 = ctrl_terms(p, 'iir2').sum(0)
+        x.semilogy(r, J40 @ P + pf, color=NAVY, lw=1.6, label='single, integrator')
+        x.semilogy(r, Jc @ P + pf, color=PLUM, lw=1.6, label='cascade, integrators')
+        x.semilogy(r, J2 @ P + pf, color=CTRL['iir2'], lw=1.6, label='single, IIR2')
+        print(f'{p / SUB:g}: single int / cascade int / single iir2', [round(float(np.sqrt(J.sum())), 1) for J in (J40, Jc, J2)])
+        _contrast_axes(x, r, flux_tex(p))
+        x.set_ylim(1e-5, 1e-1)
+    ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
+    f.legend(*ax[0].get_legend_handles_labels(), loc='outside right center')
+    save(f, 's33_multi_int')
 
 
 if __name__ == '__main__':
