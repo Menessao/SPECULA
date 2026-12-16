@@ -486,9 +486,11 @@ $\Xi$: cross-spectrum of the measured samples and the true phase, i.e.\ what the
   \uncover<#2->{tip + vibrations} & \uncover<#2->{16.9} & \uncover<#2->{12.1} & \ifnum#1=1 \textbf{9.04} &\fi \uncover<#2->{\textbf{7.50}}\\\bottomrule
   \endtabular}}
 \begin{frame}<1-2>{Optimal controller}{low order mode\only<2>{ (vibrations)}}
-\vspace{2mm}\centering
-\only<1>{\includegraphics[width=134mm]{s27_fig.png}}%
-\only<2>{\includegraphics[width=134mm]{s28_fig_noiir6.png}}\par\vspace{3mm}
+\vspace{1mm}
+{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{1.5mm}
+\centering
+\only<1>{\includegraphics[width=124mm]{s27_fig.png}}%
+\only<2>{\includegraphics[width=124mm]{s28_fig_noiir6.png}}\par\vspace{1.5mm}
 \begin{minipage}[t]{0.5\linewidth}\vspace{0pt}\centering
 \ctrltab{0}{2}
 \end{minipage}\hfill
@@ -520,9 +522,7 @@ On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-ord
 \end{frame}
 
 \begin{frame}{Gain optimization}
-\vspace{2mm}
-{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
-\centering
+\vspace{4mm}\centering
 \includegraphics[width=144mm]{s32_fig.png}
 \end{frame}
 
@@ -555,14 +555,7 @@ On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-ord
   {\nt\color{muted}$\log_{10}$, perfect coronagraph\\$\sigma^2=B(0)$\\$\mathrm{PSF}_{DL}$ peak $=1$}}
 \end{frame}
 
-\newcommand{\foline}{%
-\begin{minipage}{0.96\linewidth}\bt
-\begin{barblock}
-\textbf{First order in $\sigma^2$}: the halo is the residual PSD, $I_c\simeq\Phi_{\mathrm{res}}$ (steps 1--2), so the terms simply add up. The exact long-exposure PSF (steps 3--4) also loses the Strehl, $S=e^{-\sigma^2}$: the first order is \textbf{10--30\,\% pessimistic} here (next slide: E2E).
-\end{barblock}
-\end{minipage}}
-
-\newcommand{\cfgline}{{\nt\color{muted}$40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace $1.5''$, contrast at 750\,nm, perfect coronagraph;\enspace first order in $\sigma^2$}}
+\newcommand{\cfgline}{{\nt\color{muted}$40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace $1.5''$, contrast at 750\,nm, perfect coronagraph;\enspace long-exposure PSF, fitting included}}
 \begin{frame}{Contrast}{what each term costs}
 \vspace{1mm}\centering
 \includegraphics[width=112mm]{s33_terms.png}\par\vspace{0.5mm}
@@ -966,8 +959,7 @@ budget & 23.3 & 2.68e-4 & 1.86e-4 & 1.17e-4 & 8.85e-5 & 1.01e-4 & 6.77e-5\\\bott
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
 E2E & 53.1 & 2.00e-3 & 1.03e-3 & 4.91e-4 & 3.35e-4 & 2.14e-4 & 1.20e-4\\
-budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\
-budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-4\\\bottomrule
+budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\\bottomrule
 \end{tabular}}
 \end{frame}
 

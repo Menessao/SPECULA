@@ -1237,11 +1237,11 @@ def fig_s33():
         T = dict(wiener=np.stack([lag, al + no]), iir2=ctrl_terms(p, 'iir2'), leaky=ctrl_terms(p, 'leaky'))
         for k in ('leaky', 'iir2', 'wiener'):
             c = CTRL[k]
-            x.semilogy(r, T[k].sum(0) @ P, color=c, lw=2 if k == 'wiener' else 1.5)
-            x.semilogy(r, T[k][0] @ P, '--', color=c, lw=1)
+            x.semilogy(r, prof(_coro(np.tensordot(T[k].sum(0), H, 1) + fit, dl)), color=c, lw=2 if k == 'wiener' else 1.5)
+            x.semilogy(r, prof(_coro(np.tensordot(T[k][0], H, 1), dl)), '--', color=c, lw=1)     # lag alone, long-exposure
         h1 = [matplotlib.lines.Line2D([], [], color=CTRL[k], lw=1.8, label=NAME[k]) for k in ('leaky', 'iir2', 'wiener')]
         h2 = [matplotlib.lines.Line2D([], [], color=GREY, ls=ls, lw=lw, label=lab)
-              for ls, lw, lab in (('-', 1.5, 'total'), ('--', 1, 'lag'))]
+              for ls, lw, lab in (('-', 1.5, 'total'), ('--', 1, 'lag alone'))]
         x.add_artist(x.legend(handles=h1, loc='upper right', bbox_to_anchor=(1.0, 1.0)))
         x.legend(handles=h2, loc='upper right', bbox_to_anchor=(0.72, 1.0))
         x.set(xlabel='Separation [λ/D]', xlim=(0.5, 15), ylim=(2e-6, 1e-1), title=flux_tex(p))
