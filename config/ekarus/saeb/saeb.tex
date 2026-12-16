@@ -476,13 +476,6 @@ $\Xi$: cross-spectrum of the measured samples and the true phase, i.e.\ what the
 % =================================================================
 \divider[Applications]{teal}{Controller optimization}
 
-\begin{frame}{Gain optimization}
-\vspace{2mm}
-{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
-\centering
-\includegraphics[width=144mm]{s32_fig.png}
-\end{frame}
-
 \newcommand{\ctrltab}[2]{% #1 = 1: IIR6 column (backup); #2: overlay of the vibration row
   {\scriptsize\renewcommand{\arraystretch}{1.15}
   \ifnum#1=1 \def\ctpre{@{}l@{\hspace{4mm}}rrrr@{}}\else\def\ctpre{@{}l@{\hspace{4mm}}rrr@{}}\fi
@@ -524,6 +517,13 @@ KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
 On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-order controller.
 \end{barblock}
 \end{minipage}
+\end{frame}
+
+\begin{frame}{Gain optimization}
+\vspace{2mm}
+{\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
+\centering
+\includegraphics[width=144mm]{s32_fig.png}
 \end{frame}
 
 \newcommand{\step}[4]{% badge colour, number, title, content
@@ -694,11 +694,11 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 \begin{barblock}\bt
 \textbf{Take-home messages}
 \begin{itemize}\setlength\itemsep{1.2mm}
-  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}: contrast matches E2E within 6\,\% from 3 to 16\,$\lambda/D$ (leaky and IIR2; conservative by $\le$10\,\% at 2\,$\lambda/D$)
-  \item the temporal aspect lets us \textbf{optimise and compare controllers} against the Wiener bound: IIR2 3--18\,\%, leaky 20--74\,\% above it
-  \item an accurate model of the \textbf{optical gains} gives the \textbf{whole curve from 2 probes}
+  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}
+  \item the temporal aspect lets us \textbf{optimise and compare controllers} against the Wiener bound
+  \item an accurate model of the \textbf{optical gains} can give the \textbf{whole curve from 2 probes}
   \item \textbf{noise and aliasing per sensor} determine the optimal \textbf{fusion rates}
-  \item \textbf{fusion} improves the performance, \textbf{even with equal flux}: $-$9 to $-$20\,\%, as good as doubling the flux
+  \item \textbf{fusion} improves the coronagraphic performance, \textbf{even with equal flux}
 \end{itemize}
 \end{barblock}
 \column{0.47\textwidth}\centering
@@ -715,12 +715,11 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 \begin{itemize}\setlength\itemsep{0.6mm}
   \item \textbf{AR vs VAR} predictors\rf{correia26}: a VAR uses the cross-spectra between modes
   \item \textbf{DM dynamics}\rf{correia10} in controller and bound
-  \item WFS \textbf{fusion} for petaling
-  \item \emph{Chromaticity}: WFS vs science $\lambda$
+  \item Multi-wavelength WFS \textbf{fusion} for petaling
+  \item Multi-wavelength WFS \textbf{fusion} for chromaticity
+  \item \emph{All models are wrong \dots\ is ours useful on-sky?}
 \end{itemize}
-\end{orangebar}\par\vspace{2mm}\centering
-\includegraphics[width=54mm]{s_persp_rtf.png}\par
-{\nt\color{muted}1\,kHz, 2-frame delay; a 1\,kHz resonance is invisible to the WFS}
+\end{orangebar}
 \column{0.53\textwidth}\centering
 \includegraphics[width=\linewidth,trim=0 0 312bp 0,clip]{s12_fig.png}\par
 {\nt\color{muted}turbulence cross-spectra: what a VAR predictor can use}

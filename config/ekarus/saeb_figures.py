@@ -433,7 +433,7 @@ def fig_s15():
         hs.append(matplotlib.patches.Patch(color=c, label=f'{p / SUB:.0f}'))
     hw = [ax.plot([], [], color='#444444', ls=ls, lw=lw, label=f'{n}×{n}, {NM[n]} modes')[0]
           for n, ls, lw in ((40, '-', 1.1), (20, (0, (4, 2)), 1.0), (10, ':', 1.4))]
-    ax.set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Noise per mode: RON 0.4 e$^-$', xlim=(1, NM[40]))
+    ax.set(xlabel='KL mode', ylabel='$\\sigma_n^2$ [nm$^2$/frame]', title='Noise per mode: RON 0.4 e$^-$', xlim=(1, NM[40]), ylim=(1e-2, 3e4))
     l1 = ax.legend(handles=hs, title='phot/ms/subap', loc='upper left', bbox_to_anchor=(1.01, 1.0), handlelength=1.0)
     ax.add_artist(l1)
     ax.legend(handles=hw, loc='lower left', bbox_to_anchor=(1.01, 0.0), fontsize=8.5, handlelength=2.2)
@@ -975,14 +975,14 @@ def fig_s32():
     kinds = ('wiener', 'iir3', 'iir2', 'leaky')
     R = {k: [all_modes(p, k) for p in phis] for k in kinds}
     f, ax = fig_mm(144, 56, 1, 2)
-    for p in (PHI['hi'], PHI['mid'], PHI['lo']):
+    for p in (PHI['hi'], SUB * 1.0):
         i = int(np.argmin(np.abs(phis / p - 1)))
         for k in kinds[::-1]:
             ax[0].loglog(j, np.sqrt(R[k][i]), color=CTRL[k], lw=1.3 if k == 'wiener' else 0.9, ls='--' if k == 'wiener' else '-',
-                         label=NAME[k] if p == PHI['mid'] else None, zorder=4 if k == 'wiener' else 3)
+                         label=NAME[k] if p == PHI['hi'] else None, zorder=4 if k == 'wiener' else 3)
         ax[0].text(6, np.sqrt(R['wiener'][i][5]), f'{p / SUB:.0f}', fontsize=8.5, color='#222222', ha='center', va='center', zorder=6,
                    bbox=dict(boxstyle='round,pad=0.15', fc='white', ec='none', alpha=0.9))
-    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), ylim=(0.5, 60), title='phot/ms/subap: 1000, 100, 10')
+    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), ylim=(0.5, 80), title='phot/ms/subap: 1000, 1')
     ax[0].set_yticks([1, 2, 5, 10, 20, 50], ['1', '2', '5', '10', '20', '50'])
     ax[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax[0].legend(loc='upper right', ncol=2)

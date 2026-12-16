@@ -226,7 +226,7 @@ def coro_image(J, fit):
 
 
 def figure():
-    """One figure per case: E2E and budget images, radial profiles (E2E, budget, budget first order)."""
+    """One figure per case: E2E and budget images, radial profiles (E2E, budget)."""
     import saeb_figures as S
     for k in sys.argv[2:] or ('leaky', 'iir2'):
         d = dict(np.load(f'{OUT if k == "leaky" else OUT + "/" + k}/profiles.npz'))
@@ -240,7 +240,6 @@ def figure():
         x = ax[2]
         x.semilogy(d['rE'], d['cE'], color=S.MB, lw=1.8, label='E2E')
         x.semilogy(d['r'], d['exact'], '--', color=S.MO, lw=1.6, label='budget')
-        x.semilogy(d['r'], d['first'], ':', color=S.MO, lw=1.2, alpha=0.7, label='budget, first order (PSD)')
         x.set(xlabel='Separation [λ/D]', ylabel='Raw contrast', xlim=(0.5, 20), ylim=(1e-6, 1e-1), title='Radial profiles')
         x.legend(loc='upper right')
         S.save(f, f's_e2e_{k}')
