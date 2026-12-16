@@ -248,7 +248,7 @@ def fig_s05():
     print('actuators:', keep.sum())
     pitch = 6.92 / 160                              # actuator pitch in pupil diameters (influence-function centroids)
     f, ax = fig_mm(30, 62, 2, 1)
-    ax[0].imshow(np.where(pup, 1.0, np.nan), cmap=matplotlib.colors.ListedColormap([NAVY]), origin='lower', extent=(-0.5, 0.5, -0.5, 0.5))
+    ax[0].imshow(pup, cmap='gray', vmin=0, vmax=1, origin='lower', extent=(-0.5, 0.5, -0.5, 0.5))
     ax[0].set_title(f'Pupil, {a["D"]:.2f} m', pad=2)
     th = np.linspace(0, 2 * np.pi, 200)
     for r_ in (0.5, 0.5 * 0.32):
@@ -447,7 +447,7 @@ def fig_s16():
     sp = spectra()
     # step 1: power
     f = plt.figure(figsize=(120 / 25.4 * PPI / 300, 45 / 25.4 * PPI / 300))
-    sl, sr = f.subfigures(1, 2, width_ratios=(1.2, 1), wspace=0.06)
+    sl, sr = f.subfigures(1, 2, width_ratios=(1.2, 1), wspace=0.16)
     ax = sl.subplots()
     for nm_, ls in ((220, (0, (5, 2))), (54, (0, (2, 1.5)))):
         v = cal('aliasing', f'pyr{RMOD:.1f}_40x40_{nm_}modes_s{SEE:.1f}_aliasing.fits') ** 2
@@ -975,12 +975,15 @@ def fig_s32():
     kinds = ('wiener', 'iir3', 'iir2', 'leaky')
     R = {k: [all_modes(p, k) for p in phis] for k in kinds}
     f, ax = fig_mm(144, 56, 1, 2)
-    i = int(np.argmin(np.abs(phis / PHI['mid'] - 1)))
-    for k in kinds[::-1]:
-        ax[0].loglog(j, np.sqrt(R[k][i]), color=CTRL[k], lw=1.3 if k == 'wiener' else 0.9, ls='--' if k == 'wiener' else '-', label=NAME[k],
-                     zorder=4 if k == 'wiener' else 3)
-    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), title=flux_tex(PHI['mid']))
-    ax[0].set_yticks([1, 2, 3, 5, 10, 20], ['1', '2', '3', '5', '10', '20'])
+    for p in (PHI['hi'], PHI['mid'], PHI['lo']):
+        i = int(np.argmin(np.abs(phis / p - 1)))
+        for k in kinds[::-1]:
+            ax[0].loglog(j, np.sqrt(R[k][i]), color=CTRL[k], lw=1.3 if k == 'wiener' else 0.9, ls='--' if k == 'wiener' else '-',
+                         label=NAME[k] if p == PHI['mid'] else None, zorder=4 if k == 'wiener' else 3)
+        ax[0].text(6, np.sqrt(R['wiener'][i][5]), f'{p / SUB:.0f}', fontsize=8.5, color='#222222', ha='center', va='center', zorder=6,
+                   bbox=dict(boxstyle='round,pad=0.15', fc='white', ec='none', alpha=0.9))
+    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_{loop}$ per mode [nm]', xlim=(1, NM[40]), ylim=(0.5, 60), title='phot/ms/subap: 1000, 100, 10')
+    ax[0].set_yticks([1, 2, 5, 10, 20, 50], ['1', '2', '5', '10', '20', '50'])
     ax[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax[0].legend(loc='upper right', ncol=2)
     for k, m in (('wiener', 'o'), ('iir3', 'D'), ('iir2', 's'), ('leaky', '^')):
@@ -1174,6 +1177,16 @@ def _contrast_axes(x, r, title):
     x.set(xlabel='Separation [λ/D]', xlim=(0.5, 24), ylim=(1e-8, 1e-1), title=title)
 
 
+def _coro(halo, dl):
+    """perfect-coronagraph long-exposure image of a residual phase PSD halo [contrast per pixel units of halos()]."""
+    ift = lambda I: np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(I))).real * I.size
+    otf, B = ift(dl), ift(halo)
+    B = np.where(otf > 1e-3 * otf.max(), B / np.maximum(otf, 1e-3 * otf.max()), 0)
+    s2 = B.max()
+    psf = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(otf * np.exp(-(s2 - B))))).real / otf.size
+    return psf - np.exp(-s2) * dl
+
+
 def coro_image(J):
     """2-D raw contrast (perfect coronagraph) of the per-mode residual J [nm^2] + fitting, as in fig_s19."""
     H, fit, dl, prof, r = halos()
@@ -1204,10 +1217,13 @@ def fig_s33():
         d = design(40, p)
         t = terms(d)
         print(f'{p / SUB:g} phot/ms/subap: lag, aliasing, noise', [round(float(np.sqrt(v.sum())), 1) for v in t], 'nm')
-        x.semilogy(r, d['J'] @ P + pf, color=MB, lw=2, label='total (Wiener)')
-        x.semilogy(r, pf, '--', color=MR, lw=1.8, label='fitting', zorder=5)
+        # exact long-exposure PSF (perfect coronagraph) of the total and of each term ALONE (not additive)
+        exact = lambda J, kf: prof(_coro(np.tensordot(J, H, 1) + kf * fit, dl))
+        z = np.zeros_like(d['J'])
+        x.semilogy(r, exact(d['J'], 1.0), color=MB, lw=2, label='total (Wiener)')
+        x.semilogy(r, exact(z, 1.0), '--', color=MR, lw=1.8, label='fitting', zorder=5)
         for v, c, lab in zip(t, (MO, MY, MP), ('lag', 'aliasing', 'noise')):
-            x.semilogy(r, v @ P, color=c, label=lab)
+            x.semilogy(r, exact(v, 0.0), color=c, label=lab)
         _contrast_axes(x, r, flux_tex(p))
         x.set_ylim(1e-8, 1e-1)
         x.legend(ncol=2, loc='upper right')

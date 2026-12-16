@@ -333,14 +333,22 @@ The noise covariance can be used to determine the best \textbf{MMSE} reconstruct
 \newcommand{\astep}[3]{% overlay, badge, text: muted when not the current step
   \par\noindent\alt<#1>{\badge{#2}}{\badge[muted!50]{#2}}\enspace\alt<#1>{#3}{{\color{muted!80}#3}}\par\vspace{0.8mm}}
 \begin{frame}<1-2>{Aliasing}{noise, with colour}
-\begin{columns}[T,onlytextwidth]
+\begin{overlayarea}{\textwidth}{24mm}
+\only<1>{\centering\vspace{3mm}
+\begin{minipage}{0.5\textwidth}
+\begin{barblock}\bt\raggedright
+\astep{1}{1}{\textbf{power}: pyramid E2E on 3000 residual screens (first $N$ modes removed)\enspace$\to$\enspace$c_j$}
+\astep{2}{2}{\textbf{shape}: linear model, frozen flow}
+\end{barblock}
+\end{minipage}\par}%
+\only<2>{\begin{columns}[T,onlytextwidth]
 \column{0.47\textwidth}\footnotesize
 \uncover<2>{%
 \begin{equation*}
 a_j=\sum_{\mathbf r} q_j(\mathbf r)\,\phi(\mathbf r),\qquad q_j=\mathcal M^{T}R_j^{T}-\frac{K_j}{N_{pix}}
 \end{equation*}
 \vspace{-1mm}
-\begin{equation}\label{eq:alias}
+\begin{equation}\label<2>{eq:alias}
 S_{a,j}(f)=c_j\sum_l\frac{w_l}{v_l}\int dk_\perp\,|\hat q_j(\mathbf k)|^2\,W_\phi(\mathbf k)\Big|_{k_\parallel=f/v_l}
 \end{equation}}
 \column{0.5\textwidth}\centering
@@ -351,7 +359,8 @@ S_{a,j}(f)=c_j\sum_l\frac{w_l}{v_l}\int dk_\perp\,|\hat q_j(\mathbf k)|^2\,W_\ph
 {\nt\color{muted}\uncover<2>{$\mathcal M$: zonal IM (phase pixels $\to$ signals);\enspace$R_j$: row $j$ of Rec;\enspace$K_j$: mode $j$;\\$w_l,v_l$: layer weight, wind}}
 \end{barblock}
 \end{minipage}
-\end{columns}
+\end{columns}}
+\end{overlayarea}
 \vspace{1mm}\centering
 \only<1>{\includegraphics[width=120mm]{s16_pow.png}}%
 \only<2>{\includegraphics[width=120mm]{s16_shape.png}}
@@ -556,8 +565,8 @@ On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-ord
 \newcommand{\cfgline}{{\nt\color{muted}$40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace $1.5''$, contrast at 750\,nm, perfect coronagraph;\enspace first order in $\sigma^2$}}
 \begin{frame}{Contrast}{what each term costs}
 \vspace{1mm}\centering
-\includegraphics[width=118mm]{s33_terms.png}\par\vspace{0.5mm}
-\cfgline\par\vspace{1mm}
+\includegraphics[width=112mm]{s33_terms.png}\par\vspace{0.5mm}
+{\nt\color{muted}$40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 350 modes, $1.5''$, 750\,nm, perfect coronagraph;\enspace long-exposure PSF, each term alone (not additive)}\par\vspace{1mm}
 {\nt\color{muted}lag: $\int|\mathrm{RTF}|^2S_{\phi}\,df$;\enspace aliasing: $\int|\mathrm{NTF}|^2S_a/OG^2\,df$;\enspace noise: $\int|\mathrm{NTF}|^2\sigma_n^2/(OG^2f_s)\,df$, same Wiener controller}
 \end{frame}
 
@@ -570,8 +579,7 @@ On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-ord
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
 E2E & 52.6 & 1.92e-3 & 1.02e-3 & 4.91e-4 & 3.34e-4 & 2.14e-4 & 1.20e-4\\
-budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\
-budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-4\\\bottomrule
+budget & 52.9 & 2.05e-3 & 1.06e-3 & 5.01e-4 & 3.20e-4 & 2.12e-4 & 1.28e-4\\\bottomrule
 \end{tabular}}
 \end{frame}
 
@@ -584,8 +592,7 @@ budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
 E2E & 39.6 & 8.23e-4 & 5.48e-4 & 3.22e-4 & 2.34e-4 & 1.98e-4 & 1.19e-4\\
-budget & 40.4 & 9.15e-4 & 5.76e-4 & 3.28e-4 & 2.27e-4 & 1.96e-4 & 1.25e-4\\
-budget, first order & & 1.15e-3 & 7.11e-4 & 3.96e-4 & 2.69e-4 & 2.32e-4 & 1.45e-4\\\bottomrule
+budget & 40.4 & 9.15e-4 & 5.76e-4 & 3.28e-4 & 2.27e-4 & 1.96e-4 & 1.25e-4\\\bottomrule
 \end{tabular}}\par\vspace{1mm}
 {\nt Within 5\,\% from 3 to 16\,$\lambda/D$, budget 10\,\% pessimistic at 2\,$\lambda/D$.}
 \end{frame}
