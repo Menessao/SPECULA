@@ -81,7 +81,7 @@
     \node[e2eb,minimum width=20.5mm,minimum height=11.9mm] (e2e) at (50.3,-24.05) {};
     \node[ell,draw=none,fill=none] (apow) at (50.3,-21.4) {Aliasing power};
     \draw[e2e,line width=0.5pt,fill=white] (apow) ellipse [x radius=9.2mm, y radius=2.1mm];
-    \node[ell,draw=none,fill=none] at (apow) {Aliasing power};
+    \node[ell,draw=none,fill=none] at (apow) {Aliasing power\only<4>{\rf{agapito19}}};
     \coordinate (apowE) at ($(apow)+(9.2mm,0)$);
     \node[ell,draw=none,fill=none] (ithr) at (50.3,-26.8) {$I$, thrp};
     \draw[e2e,line width=0.5pt,fill=white] (ithr) ellipse [x radius=5.6mm, y radius=2.1mm];
@@ -95,7 +95,7 @@
     \node[mid,minimum width=17mm,minimum height=6.5mm] (rec) at (49.5,-33) {Rec\\[-0.4mm]\textnormal{\tiny pseudo-inverse}};
     \draw[wire] (wfs.east |- 0,-34.6) -- (im.west |- 0,-34.6);
     \draw[wire] (im.east) -- (rec.west);
-    \termbox{noise}{-30}{Noise}{($N_{ph}$, RON, Rec, $I$, thrp)\enspace full covariance}
+    \termbox{noise}{-30}{Noise\only<5>{\rf{plantet15}}}{($N_{ph}$, RON, Rec, $I$, thrp)\enspace full covariance}
     \node[anchor=east,font=\scriptsize] at ($(noise.east)+(-2,1.2)$)
       {$\Sigma_n = R\,\mathrm{diag}\big(\mathbf I\,N_{ph}+\sigma^2_{\mathrm{RON}}\big)\,R^{T}/N_{ph}^2$};
     \draw[wire] (ithrE) -- (noise.west |- ithrE);
@@ -141,6 +141,23 @@
   \node[draw=muted,dashed,minimum size=2.4mm,inner sep=0pt,right=5mm of t2] (l3) {};
   \node[right=0.8mm of l3,font=\tiny,text=muted] {optional, standalone};
 \end{tikzpicture}}
+
+% references: numbered at first use (\rf{key}), listed at the bottom of every page that cites them
+\defref{agapito19}{Agapito \& Pinna 2019}{Semianalytical error budget for adaptive optics systems with pyramid wavefront sensors}
+\defref{plantet15}{Plantet+2015}{Revisiting the comparison between the Shack-Hartmann and the pyramid wavefront sensors via the Fisher information matrix}
+\defref{chamb23}{Chambouleyron+2023}{Modeling noise propagation in Fourier-filtering wavefront sensing, fundamental limits, and quantitative comparison}
+\defref{agapitoE}{Agapito+2019}{Elephants, goldfishes and SOUL: a dissertation on forgetfulness and control systems}
+\defref{conan95}{Conan+1995}{Wave-front temporal spectra in high-resolution imaging through turbulence}
+\defref{plantet22}{Plantet+2022}{Spatio-temporal statistics of the turbulent Zernike coefficients and piston-removed phase from two distinct beams}
+\defref{fetick26}{Fetick+2026}{Modelling Fourier filtering wavefront sensors for power spectral density-based methods: the AOPERA tool}
+\defref{esposito20}{Esposito+2020}{On-sky correction of non-common path aberration with the pyramid wavefront sensor}
+\defref{wiener49}{Wiener 1949}{Extrapolation, interpolation, and smoothing of stationary time series}
+\defref{kulcsar06}{Kulcs\'ar+2006}{Optimal control, observers and integrators in adaptive optics}
+\defref{cavarroc06}{Cavarroc+2006}{Fundamental limitations on Earth-like planet detection with extremely large telescopes}
+\defref{correia10}{Correia+2010}{On the optimal reconstruction and control of adaptive optical systems with mirror dynamics}
+\defref{correia26}{Correia+2026}{Predictive atmospheric models for servo-lag mitigation in frozen-flow-dominated regimes}
+\defref{berdeu23}{Berdeu+2023}{Analytical modelling of adaptive optics systems: role of the influence function}
+\defref{deo19}{Deo+2019}{A telescope-ready approach for modal compensation of pyramid wavefront sensor optical gain}
 
 \usepackage{array}
 \newcommand{\eqtag}[1]{\hfill\refstepcounter{equation}\label{#1}(\theequation)\hspace{3mm}}
@@ -189,8 +206,8 @@
 \begin{frame}{Outline}
 \vspace{2mm}
 \outcard{1}{Error budget}{e2e}{\outitem{Recipe}{inputs to error terms}\outitem{Error terms}{fitting, noise, aliasing, loop}\outitem{Temporal spectra}{turbulence and aliasing}\outitem{Optical gains}{fixed point, two probes}}\hfill
-\outcard{2}{Applications}{teal}{\outitem{Gain optimization}{Wiener bound, vibrations}\outitem{Coronagraphic PSF}{contrast, E2E check}\outitem{Sensor fusion}{multiple WFS, cascading, contrast}}\hfill
-\outcard{3}{Conclusions}{leaf}{\outitem{Perspectives}{AR vs VAR, DM dynamics}}
+\outcard{2}{Applications}{teal}{\outitem{Controller optimization}{Wiener bound, vibrations}\outitem{Contrast}{coronagraphic PSF, E2E check}\outitem{Sensor fusion}{multiple WFS, cascading, contrast}}\hfill
+\outcard{3}{Conclusions}{leaf}{\outitem{Take-home messages}{}\outitem{Perspectives}{AR vs VAR, DM dynamics}}
 \end{frame}
 
 % =================================================================
@@ -202,10 +219,8 @@
 \begin{columns}[T,onlytextwidth]
 \column{0.46\textwidth}
 \bt\vspace{-1mm}
-A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
-\par\vspace{1mm}
-\refbox[\linewidth]{Agapito \& Pinna 2019}{Semianalytical error budget for adaptive optics systems with pyramid wavefront sensors}
-\vspace{1mm}
+A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO\rf{agapito19}.
+\par\vspace{3mm}
 \begin{barblock}
 \textbf{Ingredients:}
 \begin{itemize}\setlength\itemsep{0.3mm}
@@ -213,7 +228,7 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
   \item \textbf{DM}: influence functions, dynamics
   \item \textbf{Turbulence}: $C_n^2$ and wind profiles (+ vibrations)
   \item \textbf{WFS}: $N_{\mathrm{subap}}$, $r_{\mathrm{mod}}$, $\lambda$, detector
-  \item \textit{Optional terms}: NCPA, anisoplanatism
+  \item \textit{Optional terms}: NCPA, anisoplanatism, chromaticity
 \end{itemize}
 \end{barblock}
 \column{0.48\textwidth}\vspace{-1mm}
@@ -235,7 +250,7 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
 
 \begin{frame}{Simulation parameters}
 \begin{columns}[T,onlytextwidth]
-\column{0.58\textwidth}
+\column{0.43\textwidth}
 \bt\vspace{2mm}
 \begin{itemize}\setlength\itemsep{1.4mm}
   \item \textbf{Telescope}: $D=1.82$\,m, 32\% obs.
@@ -248,9 +263,9 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
   \item \textbf{Turbulence}: 10 layers, $1.5''$ seeing, $L_0=25$\,m
   \item \textbf{Vibrations} (maybe?)
 \end{itemize}
-\column{0.4\textwidth}
-\centering\vspace{-2mm}
-\includegraphics[height=66mm]{s05_fig.png}
+\column{0.57\textwidth}
+\raggedleft\vspace{-2mm}
+\includegraphics[width=30mm]{s05_sys.png}\hspace{2mm}\includegraphics[height=62mm]{s05_fig.png}
 \end{columns}
 \end{frame}
 
@@ -273,11 +288,14 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
 \textcolor{navy}{\textbf{Noll}} & $0.2944\,J^{-\sqrt3/2}(D/r_0)^{5/3}$ & 53\,nm\\\bottomrule
 \end{tabular}}
 \column{0.52\textwidth}\centering
-\includegraphics[width=76mm]{s14_fig2.png}
+\includegraphics[width=76mm]{s14_fig2.png}\par\vspace{3mm}
+\begin{minipage}{0.92\linewidth}\begin{barblock}\bt
+The three formulas give a similar total residual, but the \textbf{KL} covariance also gives the \textbf{KL-removed turbulence spectra} (used later).
+\end{barblock}\end{minipage}
 \end{columns}
 \end{frame}
 
-\begin{frame}{Noise}
+\begin{frame}<1-2>{Noise}
 \begin{columns}[T,onlytextwidth]
 \column{0.58\textwidth}
 \small\centering
@@ -286,61 +304,86 @@ A \textbf{per-KL-mode}, semi-analytical budget for pyWFS AO.
 \Sigma_n = R\,\frac{\mathrm{diag}\big(\mathbf I\,N_{ph}+\sigma^2_{\mathrm{RON}}\big)}{N_{ph}^2}\,R^{T}
 \end{equation}
 \end{minipage}\par\vspace{4mm}
-\includegraphics[width=84mm]{s15_fig.png}
+\only<1>{\includegraphics[width=84mm]{eb_noise.png}}%
+\only<2>{\includegraphics[width=84mm]{s15_fig.png}}
 \column{0.39\textwidth}
 \begin{barblock}\bt
 \begin{itemize}\setlength\itemsep{1mm}
-  \item valid for \textbf{meta-intensities} (different formula for slopes)
-  \item $N_{ph}$: in-pupil flux
-  \item the inverse of the normalised noise propagation is $\propto$ the \textbf{sensitivity}
+  \item formula\rf{plantet15} for \textbf{meta-intensities} (different formula for slopes)
+  \item $N_{ph}$: \textbf{in-pupil} detected flux
+  \item the inverse of the normalised noise propagation is the \textbf{sensitivity}\rf{chamb23}
 \end{itemize}
 \end{barblock}
-\vspace{10mm}
-\refbox[\linewidth]{Plantet+2015}{Revisiting the comparison between the Shack-Hartmann and the pyramid wavefront sensors via the Fisher information matrix}
-\vspace{1mm}
-\refbox[\linewidth]{Chambouleyron+2023}{Modeling noise propagation in Fourier-filtering wavefront sensing, fundamental limits, and quantitative comparison}
+\vspace{4mm}
+\only<1>{%
+\begin{barblock}\bt\raggedright
+\textbf{Shot} noise: weighted by the reference intensities $\mathbf I$
+\end{barblock}\vspace{2mm}
+\begin{orangebar}\bt\raggedright
+\textbf{Read} noise: the same on every pixel
+\end{orangebar}\vspace{2mm}
+{\bt Low orders: both grow with $r_{\mathrm{mod}}$ (sensitivity loss).}}%
+\only<2>{%
+\begin{barblock}\bt\raggedright
+The noise covariance can be used to determine the best \textbf{MMSE} reconstructor.
+\end{barblock}}
 \end{columns}
 \end{frame}
 
-\begin{frame}{Aliasing}{noise, with colour}
+\newcommand{\astep}[3]{% overlay, badge, text: muted when not the current step
+  \par\noindent\alt<#1>{\badge{#2}}{\badge[muted!50]{#2}}\enspace\alt<#1>{#3}{{\color{muted!80}#3}}\par\vspace{0.8mm}}
+\begin{frame}<1-2>{Aliasing}{noise, with colour}
 \begin{columns}[T,onlytextwidth]
 \column{0.47\textwidth}\footnotesize
-\vspace{0mm}
+\uncover<2>{%
 \begin{equation*}
 a_j=\sum_{\mathbf r} q_j(\mathbf r)\,\phi(\mathbf r),\qquad q_j=\mathcal M^{T}R_j^{T}-\frac{K_j}{N_{pix}}
 \end{equation*}
 \vspace{-1mm}
 \begin{equation}\label{eq:alias}
 S_{a,j}(f)=c_j\sum_l\frac{w_l}{v_l}\int dk_\perp\,|\hat q_j(\mathbf k)|^2\,W_\phi(\mathbf k)\Big|_{k_\parallel=f/v_l}
-\end{equation}
-\column{0.5\textwidth}
+\end{equation}}
+\column{0.5\textwidth}\centering
+\begin{minipage}{0.9\linewidth}
 \begin{barblock}\bt\raggedright
-\textbf{shape}: linear model \eqref{eq:alias}, frozen flow\par\vspace{0.6mm}
-\textbf{power}: pyramid E2E, 3000 screens, first $N$ modes removed\enspace$\to$\enspace$c_j$\par\vspace{0.6mm}
-{\nt\color{muted}$\mathcal M$: zonal IM (phase pixels $\to$ signals);\enspace$R_j$: row $j$ of Rec;\enspace$K_j$: mode $j$;\enspace$w_l,v_l$: layer weight, wind}
+\astep{1}{1}{\textbf{power}: pyramid E2E on 3000 residual screens (first $N$ modes removed)\enspace$\to$\enspace$c_j$}
+\astep{2}{2}{\textbf{shape}: linear model \eqref{eq:alias}, frozen flow\rf{agapitoE}}
+{\nt\color{muted}\uncover<2>{$\mathcal M$: zonal IM (phase pixels $\to$ signals);\enspace$R_j$: row $j$ of Rec;\enspace$K_j$: mode $j$;\\$w_l,v_l$: layer weight, wind}}
 \end{barblock}
+\end{minipage}
 \end{columns}
 \vspace{1mm}\centering
-\includegraphics[width=120mm]{s16_fig.png}
-\refline{\textbf{Agapito+2019}, Elephants, goldfishes and SOUL: a dissertation on forgetfulness and control systems}
+\only<1>{\includegraphics[width=120mm]{s16_pow.png}}%
+\only<2>{\includegraphics[width=120mm]{s16_shape.png}}
 \end{frame}
 
-\begin{frame}{The importance of spectra \dots}{$1.5''$ seeing}
-\vspace{2mm}\centering
-\includegraphics[width=144mm]{s11_fig.png}\par\vspace{0.5mm}
-\begin{minipage}{0.5\linewidth}\centering\fnote{$\circ$: $0.3\,(n+1)\,\bar V/D$,\enspace $n$: radial order,\enspace $\bar V$: $C_n^2$-weighted wind speed}\end{minipage}\hfill\null
-\refline{\textbf{Conan+1995}, Wave-front temporal spectra in high-resolution imaging through turbulence}
+\begin{frame}{The importance of spectra \dots}
+\vspace{1mm}\centering
+\includegraphics[width=128mm]{s11_fig.png}\par\vspace{1mm}
+\begin{minipage}[t]{0.49\linewidth}\begin{barblock}\bt\raggedright
+Turbulence knee ($\circ$): $0.3\,(n+1)\,\bar V/D$\rf{conan95}\par
+{\nt\color{muted}$n$: radial order;\enspace $\bar V$: $C_n^2$-weighted wind speed;\enspace $1.5''$ seeing}
+\end{barblock}\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}\begin{barblock}\bt\raggedright
+Aliasing knee: $\propto V/(2d)$, set by the \textbf{subaperture} size $d$, not by the mode\par
+{\nt\color{muted}$d=D/40$: aliased spatial frequencies are beyond the WFS cutoff $1/(2d)$}
+\end{barblock}\end{minipage}
 \end{frame}
 
-\begin{frame}{\dots\ and cross-spectra}{tilt with other modes}
+\begin{frame}{\dots\ and cross-spectra}
 \vspace{2mm}\centering
-\includegraphics[width=144mm]{s12_fig.png}
-\refline{\textbf{Plantet+2022}, Spatio-temporal statistics of the turbulent Zernike coefficients and piston-removed phase from two distinct beams}
+\includegraphics[width=144mm]{s12_fig.png}\par\vspace{1.5mm}
+\begin{minipage}{0.7\linewidth}\begin{barblock}\bt
+KL modes are only orthogonal at \textbf{lag 0}\rf{plantet22}: there is more information in the cross-spectra (MIMO bound).
+\end{barblock}\end{minipage}
 \end{frame}
 
 \begin{frame}{Spectra vs conditions}
 \vspace{2mm}\centering
-\includegraphics[width=144mm]{s13_fig.png}
+\includegraphics[width=144mm]{s13_fig.png}\par\vspace{1.5mm}
+\begin{minipage}{0.85\linewidth}\begin{barblock}\bt
+Even assuming modelled spectra are correct, \textbf{they will change during observation}.
+\end{barblock}\end{minipage}
 \end{frame}
 
 \begin{frame}{Optical gains}
@@ -356,11 +399,12 @@ Crosstalk is small (off-diagonal terms $<10^{-3}$ diagonal). Only the diagonal e
 \end{frame}
 
 \begin{frame}{Optical gain estimation}{from residual and seeing}
-\vspace{6mm}\centering\small
+\vspace{2mm}{\bt The optical gains in the budget are determined \textbf{iteratively}\rf{fetick26} from the calibrated OGs for a given seeing:}\par
+\vspace{4mm}\centering\small
 $\displaystyle \sigma^2_{(i)}\;\xrightarrow{\;\text{OG table (seeing, residual)}\;}\;OG_{(i+1)}\;\xrightarrow{\;\text{noise + aliasing}\,\times 1/OG^2,\ \text{controller re-optimised}\;}\;\sigma^2_{(i+1)}$\par\vspace{6mm}
 \begin{columns}[T,onlytextwidth]
 \column{0.64\textwidth}
-\includegraphics[width=92mm]{s17_fix.png}
+\includegraphics[width=84mm]{s17_fix.png}
 \column{0.34\textwidth}
 \begin{barblock}\bt\raggedright
 \textbf{How the OG curve is obtained}
@@ -372,19 +416,18 @@ $\displaystyle \sigma^2_{(i)}\;\xrightarrow{\;\text{OG table (seeing, residual)}
 Converged after \textbf{2--3 iterations}: the loop residual depends only weakly on the OG.
 \end{barblock}
 \end{columns}
-\refline{\textbf{Fetick+2026}, Modelling Fourier filtering wavefront sensors for power spectral density-based methods: the AOPERA tool}
 \end{frame}
 
 \begin{frame}{Optical gain estimation}{from two probes}
 \centering\small\vspace{4mm}
-$\displaystyle Y-\mathbf{1}\,\overline{\mathbf{OG}}^{T}=U\,S\,V^{T}=\sum_k s_k\,\mathbf{u}_k\mathbf{v}_k^{T},\qquad \widehat{\mathbf{OG}}=\overline{\mathbf{OG}}+\underbrace{V_r\,V_{r,p}^{-1}}_{W}\big(\mathbf{OG}_p-\overline{\mathbf{OG}}_p\big)$\par\vspace{1mm}
-{\nt\color{muted}$Y$: 12 OG curves (3 seeings $\times$ 4 residuals) over 350 KL modes;\enspace $\mathbf v_k$: modal shapes;\enspace $p$: probed modes (KL 80, 300);\enspace $V_{r,p}$: rows of $V_r=[\mathbf v_1\,\mathbf v_2]$ at $p$}\par\vspace{2mm}
+$\displaystyle Y-\overline{\mathbf{OG}}^{T}=U\,S\,V^{T}=\sum_k s_k\,\mathbf{u}_k\mathbf{v}_k^{T},\qquad \widehat{\mathbf{OG}}=\overline{\mathbf{OG}}+\underbrace{V_r\,V_{r,p}^{-1}}_{W}\big(\mathbf{OG}_p-\overline{\mathbf{OG}}_p\big)$\par\vspace{1mm}
+{\nt\color{muted}$Y$: 24 OG curves (3 seeings $\times$ 4 residuals $\times$ 220, 350 corrected modes) over 350 KL modes;\enspace $\mathbf v_k$: modal shapes;\\$p$: probed modes (KL 80, 300)\rf{esposito20};\enspace $V_{r,p}$: rows of $V_r=[\mathbf v_1\,\mathbf v_2]$ at $p$;\enspace mean removed: 23 non-zero eigenvalues}\par\vspace{2mm}
 \includegraphics[width=136mm]{s25_fig.png}
-\refline{\textbf{Esposito+2020}, On-sky correction of non-common path aberration with the pyramid wavefront sensor}
 \end{frame}
 
-\begin{frame}{Closed-loop term}{lag, aliasing, noise}
-\vspace{-2mm}
+\begin{frame}{Closed-loop term}{bringing it all together}
+\vspace{-1mm}
+{\bt From the error budget products, we can compute the closed-loop residual per mode:}\par\vspace{3mm}
 {\small\renewcommand{\arraystretch}{1}%
 \begin{tabular}{@{}m{0.50\textwidth}@{}m{0.50\textwidth}@{}}
 \lhs{12mm}{y_j}$\displaystyle{}= OG_j\,\phi_j + a_j + n_j \;\;\Rightarrow\;\; \frac{y_j}{OG_j}=\phi_j+\frac{a_j+n_j}{OG_j}$ &
@@ -406,15 +449,15 @@ both $\times\,1/OG^2$
 \begin{barblock}\raggedright
 \textbf{Controllers}\par\vspace{0.8mm}
 \textbf{SISO}, one per KL mode\par
-leaky, IIR$n$, \textbf{Wiener} bound\par
+leaky, IIR$n$, \textbf{Wiener} bound\rf{wiener49,kulcsar06}\par
 constraints: \textbf{stable loop}, $|S|\le 20$\,dB
 \end{barblock}
 \column{0.33\textwidth}
 \begin{barblock}\raggedright
 \textbf{Cost}\par\vspace{0.8mm}
 $J$: \textbf{continuous} residual (intersampling)\par
-$S_p$: measured samples, folded\par
-$\Xi$: samples $\times$ phase (backup)
+$S_p$: spectrum of the measured samples (folded)\par
+$\Xi$: cross-spectrum of the measured samples and the true phase, i.e.\ what the measurements can predict
 \end{barblock}
 \end{columns}
 \end{frame}
@@ -422,9 +465,9 @@ $\Xi$: samples $\times$ phase (backup)
 % =================================================================
 % 02  APPLICATIONS
 % =================================================================
-\divider{teal}{Applications}
+\divider[Applications]{teal}{Controller optimization}
 
-\begin{frame}{Gain optimization}{vs the Wiener bound}
+\begin{frame}{Gain optimization}
 \vspace{2mm}
 {\bt \textbf{Wiener bound}: the lowest residual any causal linear controller can reach on a mode, for the same spectra, delay and noise.}\par\vspace{3mm}
 \centering
@@ -444,19 +487,34 @@ $\Xi$: samples $\times$ phase (backup)
 \vspace{2mm}\centering
 \only<1>{\includegraphics[width=134mm]{s27_fig.png}}%
 \only<2>{\includegraphics[width=134mm]{s28_fig_noiir6.png}}\par\vspace{3mm}
-\ctrltab{0}{2}\par\vspace{1.5mm}
-\uncover<2>{{\nt\color{muted}vibrations: 45\,Hz, 20\,nm rms;\enspace 100\,Hz, 10\,nm rms (damping 1\,\%)}}
+\begin{minipage}[t]{0.5\linewidth}\vspace{0pt}\centering
+\ctrltab{0}{2}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.42\linewidth}\vspace{0pt}
+\begin{barblock}\bt\raggedright
+\only<1>{On \textbf{high-SNR} (low-order) modes IIR2 is already within 4\,\% of the bound.}%
+\only<2>{Vibrations (damping 1\,\%): 45\,Hz, 20\,nm rms;\enspace 100\,Hz, 10\,nm rms.\par\vspace{0.5mm}
+Two complex poles can cancel a vibration \textbf{in band}; a \textbf{high-frequency} one might require an AVC.}
+\end{barblock}
+\end{minipage}
 \end{frame}
 
 \begin{frame}{Optimal controller}{high order mode}
 \vspace{2mm}\centering
 \includegraphics[width=134mm]{s28_kl200.png}\par\vspace{3mm}
+\begin{minipage}[t]{0.5\linewidth}\vspace{0pt}\centering
 {\scriptsize\renewcommand{\arraystretch}{1.15}
 \begin{tabular}{@{}l@{\hspace{4mm}}rrrr@{}}
 \toprule
 $\sigma_{\mathrm{loop}}$ [nm] & leaky & IIR2 & IIR3 & Wiener\\\midrule
 KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
 \end{tabular}}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.42\linewidth}\vspace{0pt}
+\begin{barblock}\bt
+On \textbf{low-SNR} (high-order) modes there is not much to gain from a high-order controller.
+\end{barblock}
+\end{minipage}
 \end{frame}
 
 \newcommand{\step}[4]{% badge colour, number, title, content
@@ -464,27 +522,28 @@ KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
   \badge[#1]{#2}\enspace{\footnotesize\bfseries #3}\par\vspace{3mm}
   \centering #4
   \end{minipage}}
+\divider[Applications]{teal}{Contrast}
+
 \begin{frame}{Coronagraphic PSF from the budget}
 \vspace{1mm}
 \step{teal}{1}{Residual per mode}{%
-  \scriptsize$\sigma_j^2=\sigma^2_{\mathrm{loop},j}$\enspace from \eqref{eq:loop}\par\vspace{5.2mm}
+  \resizebox{\linewidth}{!}{$\sigma_j^2=\int\big[|\mathrm{RTF}|^2S_{\phi,j}+|\mathrm{NTF}|^2\big(S_{a,j}+\sigma^2_{n,j}/f_s\big)/OG_j^2\big]\,df$}\par\vspace{1.5mm}
   \includegraphics[width=35mm]{s19_Picture8.png}\par
-  {\nt\color{muted}Wiener bound, 100 phot/ms/subap, open vs closed loop}}\hfill
+  {\nt\color{muted}Wiener bound, 100 phot/ms/subap}}\hfill
 \step{e2e}{2}{Spatial PSD}{%
   \scriptsize\vspace{-1.5mm}
   $\displaystyle\Phi_{\mathrm{res}}=\sum_j\sigma_j^2\,\frac{|\tilde K_j|^2}{A}+\Phi_{\mathrm{fit}}$\par\vspace{0.3mm}
   \includegraphics[width=33mm]{s19_Picture13.png}\par
-  {\nt\color{muted}$\log_{10}\Phi_{\mathrm{res}}/A$;\enspace$\tilde K_j$: FT of mode $j$; $A$: pupil area}}\hfill
+  {\nt\color{muted}$\log_{10}\Phi_{\mathrm{res}}/A$\\$\tilde K_j$: FT of mode $j$\\$A$: pupil area}}\hfill
 \step{plum}{3}{Long-exposure PSF}{%
   \scriptsize$\mathrm{PSF}=\mathcal F\big[\mathrm{OTF}_{tel}\,e^{B(\mathbf r)-B(0)}\big]$\par
   $B=\mathcal F^{-1}[\Phi_{\mathrm{res}}]/\mathrm{OTF}_{tel}$\par\vspace{1.5mm}
   \includegraphics[width=33mm]{s20_Picture8.png}\par
-  {\nt\color{muted}$\log_{10}$, DL peak $=1$; Strehl 0.78\\$\mathrm{OTF}_{tel}(\mathbf r)=\frac1A\int P(\mathbf x)\,P(\mathbf x+\mathbf r)\,d\mathbf x$, $P$: pupil}}\hfill
+  {\nt\color{muted}$\log_{10}$, DL peak $=1$; Strehl 0.78\\$\mathrm{OTF}_{tel}(\mathbf r)=\frac1A\int P(\mathbf x)\,P(\mathbf x+\mathbf r)\,d\mathbf x$\\$P$: pupil}}\hfill
 \step{leaf}{4}{Coronagraphic PSF}{%
-  \scriptsize$I_c=\mathrm{PSF}-S\cdot\mathrm{PSF}_{DL}$\par$S=e^{-\sigma^2}$\par\vspace{1.5mm}
+  \scriptsize$I_c=\mathrm{PSF}-S\cdot\mathrm{PSF}_{DL}$\rf{cavarroc06}\par$S=e^{-\sigma^2}$\par\vspace{1.5mm}
   \includegraphics[width=33mm]{s20_Picture14.png}\par
-  {\nt\color{muted}$\log_{10}$, perfect coronagraph\\$\sigma^2=B(0)$; $\mathrm{PSF}_{DL}$ peak $=1$}}
-\refline{\textbf{Cavarroc+2006}, Fundamental limitations on Earth-like planet detection with extremely large telescopes}
+  {\nt\color{muted}$\log_{10}$, perfect coronagraph\\$\sigma^2=B(0)$\\$\mathrm{PSF}_{DL}$ peak $=1$}}
 \end{frame}
 
 \newcommand{\foline}{%
@@ -497,9 +556,9 @@ KL 200, 100 phot/ms/subap & 2.12 & 1.80 & 1.78 & \textbf{1.65}\\\bottomrule
 \newcommand{\cfgline}{{\nt\color{muted}$40\times40$, $r_{\mathrm{mod}}=5\,\lambda/D$, 1\,kHz, 2-frame delay, 350 modes;\enspace $1.5''$, contrast at 750\,nm, perfect coronagraph;\enspace first order in $\sigma^2$}}
 \begin{frame}{Contrast}{what each term costs}
 \vspace{1mm}\centering
-\includegraphics[width=124mm]{s33_terms.png}\par\vspace{0.5mm}
-\cfgline\par\vspace{1.5mm}
-\foline
+\includegraphics[width=118mm]{s33_terms.png}\par\vspace{0.5mm}
+\cfgline\par\vspace{1mm}
+{\nt\color{muted}lag: $\int|\mathrm{RTF}|^2S_{\phi}\,df$;\enspace aliasing: $\int|\mathrm{NTF}|^2S_a/OG^2\,df$;\enspace noise: $\int|\mathrm{NTF}|^2\sigma_n^2/(OG^2f_s)\,df$, same Wiener controller}
 \end{frame}
 
 \begin{frame}{Budget vs end-to-end}{leaky, $1.5''$, 100 phot/ms/subap}
@@ -516,19 +575,22 @@ budget, first order & & 2.74e-3 & 1.37e-3 & 6.25e-4 & 3.90e-4 & 2.53e-4 & 1.49e-
 \end{tabular}}
 \end{frame}
 
-\begin{frame}{Budget vs end-to-end}{IIR2, $1''$, 1000 phot/ms/subap}
+\begin{frame}{Budget vs end-to-end}{IIR2, $1.5''$, 100 phot/ms/subap}
 \vspace{1mm}\centering
-\includegraphics[width=144mm]{s_e2e_iir2_sn.png}\par\vspace{1mm}
-{\nt\color{muted}SPECULA 20\,s;\enspace same system;\enspace IIR2 coefficients from the budget (at the converged OG of $1''$);\enspace slope null subtracted;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+\includegraphics[width=144mm]{s_e2e_iir2m_sn.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 5\,s;\enspace same system and conditions as the leaky case;\enspace IIR2 coefficients from the budget;\enspace slope null subtracted;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
 {\scriptsize\renewcommand{\arraystretch}{1.12}
 \begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
 \toprule
  & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
-E2E & 22.6 & 2.17e-4 & 1.63e-4 & 1.10e-4 & 8.84e-5 & 1.01e-4 & 6.35e-5\\
-budget & 23.3 & 2.68e-4 & 1.86e-4 & 1.17e-4 & 8.85e-5 & 1.01e-4 & 6.77e-5\\\bottomrule
+E2E & 39.6 & 8.23e-4 & 5.48e-4 & 3.22e-4 & 2.34e-4 & 1.98e-4 & 1.19e-4\\
+budget & 40.4 & 9.15e-4 & 5.76e-4 & 3.28e-4 & 2.27e-4 & 1.96e-4 & 1.25e-4\\
+budget, first order & & 1.15e-3 & 7.11e-4 & 3.96e-4 & 2.69e-4 & 2.32e-4 & 1.45e-4\\\bottomrule
 \end{tabular}}\par\vspace{1mm}
-{\nt Within 6\,\% beyond 5\,$\lambda/D$, budget 13--19\,\% pessimistic at 2--3\,$\lambda/D$;\enspace static residual 0.4\,nm (6.5\,nm without slope null: backup).}
+{\nt Within 5\,\% from 3 to 16\,$\lambda/D$, budget 10\,\% pessimistic at 2\,$\lambda/D$.}
 \end{frame}
+
+\divider[Applications]{teal}{Sensor fusion}
 
 \begin{frame}{Multiple WFS}{the simplest case}
 \begin{columns}[T,onlytextwidth]
@@ -546,7 +608,7 @@ $S_p=\dots+\sigma_n^2\;\longrightarrow\;S_p=\dots+\sigma_f^2$\par\vspace{4mm}\ra
 \end{barblock}
 \column{0.46\textwidth}
 \includegraphics[width=66mm]{s29_fig.png}
-\fnote{Loop residual (Wiener bound) with a second WFS of noise $\sigma_2$, same aliasing.}
+\fnote{Wiener bound with a second WFS of noise $\sigma_2$, same aliasing.}
 \end{columns}
 \end{frame}
 
@@ -578,26 +640,28 @@ aliasing partly common ($\rho$ in the titles): the weight leaves a sensor where 
 \vspace{1mm}
 {\bt $40\times40$ 1\,kHz + unmodulated $10\times10$ 2\,kHz}\par\vspace{1mm}
 \centering
-\includegraphics[width=110mm]{s31_fig.png}\par\vspace{1mm}
+\begin{minipage}[c]{0.15\linewidth}\raggedleft\bt\itshape\color{navy}one small step for Strehl\dots\end{minipage}\hfill
+\begin{minipage}[c]{0.68\linewidth}\centering\includegraphics[width=\linewidth]{s31_fig.png}\end{minipage}\hfill
+\begin{minipage}[c]{0.15\linewidth}\raggedright\bt\itshape\color{navy}\dots one giant leap for contrast\end{minipage}\par\vspace{0.5mm}
 {\scriptsize\renewcommand{\arraystretch}{1.12}
 \begin{tabular}{@{}l@{\hspace{5mm}}r@{\hspace{5mm}}r@{\hspace{5mm}}r@{\hspace{5mm}}rr@{}}
 \toprule
-$\sigma_{\mathrm{loop}}$ [nm] & $40\times40$ alone & $40\times40$, $2\times$ flux & fused, each full flux & \multicolumn{2}{r}{fused, flux split (to $10\times10$)}\\\midrule
-1 phot/ms/subap & 117.5 & 93.2 ($-$21\%) & \textbf{76.0} ($-$35\%) & 93.8 ($-$20\%) & 40\%\\
-10 & 60.2 & 51.4 ($-$15\%) & \textbf{45.2} ($-$25\%) & 50.5 ($-$16\%) & 30\%\\
-100 & 37.5 & 33.4 ($-$11\%) & \textbf{31.4} ($-$16\%) & 33.4 ($-$11\%) & 20\%\\
-1000 & 26.8 & 24.9 ($-$7\%) & \textbf{23.7} ($-$11\%) & 24.5 ($-$9\%) & 10\%\\\bottomrule
-\end{tabular}}
-\refline{\textbf{Kulcs\'ar+2006}, Optimal control, observers and integrators in adaptive optics}
+$\sigma_{\mathrm{loop}}$ [nm] & $40\times40$ alone & $40\times40$, $2\times$ flux & fused\rf{kulcsar06}, each full flux & \multicolumn{2}{r}{fused, flux split (to $10\times10$)}\\\midrule
+1 phot/ms/subap & 117.5 & 93.2 & \textbf{76.0} & 93.8 & 40\%\\
+10 & 60.2 & 51.4 & \textbf{45.2} & 50.5 & 30\%\\
+100 & 37.5 & 33.4 & \textbf{31.4} & 33.4 & 20\%\\
+1000 & 26.8 & 24.9 & \textbf{23.7} & 24.5 & 10\%\\\bottomrule
+\end{tabular}}\par\vspace{1mm}
+{\nt\color{muted}flux split: the best of 5, 10, 20, 30, \dots, 80\,\% of the flux to the $10\times10$}
 \end{frame}
 
 \begin{frame}{Contrast}{sensor fusion vs cascading}
 \vspace{1mm}\centering
-\includegraphics[width=144mm]{s33_multi.png}\par\vspace{1.5mm}
+\includegraphics[width=134mm]{s33_multi.png}\par\vspace{1mm}
 \begin{minipage}[t]{0.5\linewidth}\vspace{0pt}\nt
 \begin{barblock}\raggedright
 \textbf{Single}: $40\times40$ alone (1\,kHz).\par Adding a $10\times10$ (2\,kHz, unmodulated), each WFS with the full flux:\par
-\textbf{Fusion}: one estimate per mode from both sensors (periodic causal bound)\par
+\textbf{Fusion}: one estimate per mode from both sensors (causal bound)\par
 \textbf{Cascade}: $40\times40$ loop alone, then a $10\times10$ loop on its residual
 \end{barblock}
 \end{minipage}\hfill
@@ -607,7 +671,7 @@ $\sigma_{\mathrm{loop}}$ [nm] & $40\times40$ alone & $40\times40$, $2\times$ flu
 \toprule
 $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusion\\\midrule
 1000 phot/ms/subap & 26.8 & 24.9 & 25.5 & \textbf{23.7}\\
-10 & 60.2 & 51.4 & 51.2 & \textbf{45.2}\\\bottomrule
+100 & 37.5 & 33.4 & 34.5 & \textbf{31.4}\\\bottomrule
 \end{tabular}}
 \end{minipage}
 \end{frame}
@@ -617,33 +681,42 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 % =================================================================
 \divider{leaf}{Conclusions}
 
-\begin{frame}{Conclusions \& perspectives}
-\begin{columns}[T,onlytextwidth]
+\begin{frame}{Conclusions}
+\begin{columns}[c,onlytextwidth]
 \column{0.5\textwidth}
 \begin{barblock}\bt
 \textbf{Take-home messages}
 \begin{itemize}\setlength\itemsep{1.2mm}
-  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}: contrast matches E2E within 6\,\% beyond 5\,$\lambda/D$ (conservative by $\le$19\,\% at 2--3\,$\lambda/D$)
+  \item the budget is \textbf{semi-analytical and per mode}; it accounts for \textbf{non-linear effects} (optical gains) and the \textbf{temporal aspect}: contrast matches E2E within 6\,\% from 3 to 16\,$\lambda/D$ (leaky and IIR2; conservative by $\le$10\,\% at 2\,$\lambda/D$)
   \item the temporal aspect lets us \textbf{optimise and compare controllers} against the Wiener bound: IIR2 3--18\,\%, leaky 20--74\,\% above it
   \item an accurate model of the \textbf{optical gains} gives the \textbf{whole curve from 2 probes}
   \item \textbf{noise and aliasing per sensor} determine the optimal \textbf{fusion rates}
   \item \textbf{fusion} improves the performance, \textbf{even with equal flux}: $-$9 to $-$20\,\%, as good as doubling the flux
 \end{itemize}
 \end{barblock}
+\column{0.47\textwidth}\centering
+\includegraphics[width=\linewidth]{s_concl_ctrl.png}\par\vspace{4mm}
+\includegraphics[width=\linewidth]{s31_fig.png}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Perspectives}
+\begin{columns}[c,onlytextwidth]
 \column{0.44\textwidth}
 \begin{orangebar}\bt
 \textbf{Where to go next?}
-\begin{itemize}\setlength\itemsep{1.2mm}
-  \item \textbf{AR vs VAR} predictors
-  \item \textbf{DM dynamics} in controller and bound
+\begin{itemize}\setlength\itemsep{0.6mm}
+  \item \textbf{AR vs VAR} predictors\rf{correia26}: a VAR uses the cross-spectra between modes
+  \item \textbf{DM dynamics}\rf{correia10} in controller and bound
   \item WFS \textbf{fusion} for petaling
   \item \emph{Chromaticity}: WFS vs science $\lambda$
 \end{itemize}
-\end{orangebar}
-\vspace{6mm}
-\refbox[\linewidth]{Correia+2026}{Predictive atmospheric models for servo-lag mitigation in frozen-flow-dominated regimes}
-\vspace{1mm}
-\refbox[\linewidth]{Correia+2010}{On the optimal reconstruction and control of adaptive optical systems with mirror dynamics}
+\end{orangebar}\par\vspace{2mm}\centering
+\includegraphics[width=54mm]{s_persp_rtf.png}\par
+{\nt\color{muted}1\,kHz, 2-frame delay; a 1\,kHz resonance is invisible to the WFS}
+\column{0.53\textwidth}\centering
+\includegraphics[width=\linewidth,trim=0 0 312bp 0,clip]{s12_fig.png}\par
+{\nt\color{muted}turbulence cross-spectra: what a VAR predictor can use}
 \end{columns}
 \end{frame}
 
@@ -668,10 +741,9 @@ $\sigma_{\mathrm{loop}}$ [nm] & single & single, $2\times$ flux & cascade & fusi
 \begin{columns}[T,onlytextwidth]
 \column{0.56\textwidth}
 \begin{barblock}\bt
-Unmodulated pyWFS: \textbf{$\sim$50\%} of the flux falls outside the pupils, 10\% at $5\,\lambda/D$. Neglecting throughput \emph{underestimates} the photon noise (rms) by \textbf{1.4$\times$} without modulation, 1.05$\times$ at $5\,\lambda/D$.
+Unmodulated pyWFS: \textbf{$\sim$50\%} of the flux falls outside the pupils, 10\% at $5\,\lambda/D$. Neglecting throughput\rf{plantet15} \emph{underestimates} the photon noise (rms) by \textbf{1.4$\times$} without modulation, 1.05$\times$ at $5\,\lambda/D$.
 \end{barblock}
 \column{0.38\textwidth}
-\refbox[\linewidth]{Plantet+2015}{Revisiting the comparison between the Shack-Hartmann and the pyramid wavefront sensors via the Fisher information matrix}
 \end{columns}
 \end{frame}
 
@@ -738,7 +810,7 @@ J^*=\sigma_\phi^2-\sum_{l\ge0}|k_l|^2,\qquad k=\mathcal Z^{-1}\big[\Xi^*/L^*\big
 F^*=\frac{\big[\Xi^*/L^*\big]_+}{L},\qquad\mathrm{RTF}^*=1-F^*P_d,\qquad\mathrm{NTF}^*=F^*P_d
 \end{equation*}}
 \column{0.4\textwidth}\centering
-\vspace{1mm}\includegraphics[width=52mm]{s42_fig.png}\par
+\vspace{1mm}\includegraphics[width=47mm]{s42_fig.png}\par
 {\nt\color{muted}KL 41, 100 phot/ms/subap}
 \end{columns}
 \end{frame}
@@ -802,9 +874,8 @@ $\displaystyle F(z)=\sum_{m=0}^{n-1}f_mz^{-m},\quad\mathbf f=\mathbf T_n^{-1}\,\
 \vspace{4mm}
 \begin{columns}[c,onlytextwidth]
 \column{0.55\textwidth}
-\begin{barblock}\bt Fitting is not perfect up to the DM cutoff: \emph{finite pupil, real IFs}\end{barblock}
+\begin{barblock}\bt Fitting is not perfect up to the DM cutoff: \emph{finite pupil, real IFs}\rf{berdeu23}\end{barblock}
 \column{0.4\textwidth}
-\refbox[\linewidth]{Berdeu+2023}{Analytical modelling of adaptive optics systems: role of the influence function}
 \end{columns}
 \end{frame}
 
@@ -816,13 +887,12 @@ $\displaystyle F(z)=\sum_{m=0}^{n-1}f_mz^{-m},\quad\mathbf f=\mathbf T_n^{-1}\,\
 \begin{itemize}\setlength\itemsep{3mm}
   \item The \textbf{gain} loss can be compensated, the \textbf{sensitivity} loss cannot: it is \emph{physical}
   \item OG estimation is useful for \textbf{NCPA} and offsets\dots
-  \item \dots but \textbf{gain optimization} is required anyway: the optimal gain at $OG=0.5$ is \emph{not} twice the one at $OG=1$
+  \item \dots but \textbf{gain optimization}\rf{deo19} is required anyway: the optimal gain at $OG=0.5$ is \emph{not} twice the one at $OG=1$
 \end{itemize}
 \end{barblock}
 \column{0.53\textwidth}\centering
 \includegraphics[width=\linewidth]{s24_Picture6.png}\par\raggedright
-\fcap{Measured signal vs DL calibration.}\par\vspace{4mm}\centering
-\refbox[0.8\linewidth]{Deo+2019}{A telescope-ready approach for modal compensation of pyramid wavefront sensor optical gain}
+\fcap{Measured signal vs DL calibration.}
 \end{columns}
 \end{frame}
 
@@ -855,15 +925,29 @@ $\displaystyle\widehat{OG}_j=\frac{\big|\,Y_j(f_p)\,\big|}{\delta\,\big|\mathrm{
 \column{0.58\textwidth}
 \begin{barblock}\bt
 \begin{itemize}\setlength\itemsep{1mm}
-  \item inject a small sinusoid $\delta$ on mode $j$ at $f_p$; \textbf{demodulate} the closed-loop measurement
+  \item inject a small sinusoid $\delta$ on mode $j$ at $f_p$\rf{esposito20}; \textbf{demodulate} the closed-loop measurement
   \item divide by the rejection at $f_p$: one OG per probed mode
   \item \emph{invasive}: adds $\delta^2/2$ to the residual; averaging time grows as SNR drops
   \item few probes are enough if the OG curve is smooth $\to$ \textbf{OG2}
 \end{itemize}
 \end{barblock}
 \column{0.36\textwidth}
-\refbox[\linewidth]{Esposito+2020}{On-sky correction of non-common path aberration with the pyramid wavefront sensor}
 \end{columns}
+\end{frame}
+
+% ---- E2E check at 1'', 1000 phot/ms/subap (was in the main section) ----
+\begin{frame}{Budget vs end-to-end}{IIR2, $1''$, 1000 phot/ms/subap}
+\vspace{1mm}\centering
+\includegraphics[width=144mm]{s_e2e_iir2_sn.png}\par\vspace{1mm}
+{\nt\color{muted}SPECULA 20\,s;\enspace same system;\enspace IIR2 coefficients from the budget (at the converged OG of $1''$);\enspace slope null subtracted;\enspace 750\,nm, perfect coronagraph}\par\vspace{1.5mm}
+{\scriptsize\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}l@{\hspace{4mm}}r@{\hspace{6mm}}rrrrrr@{}}
+\toprule
+ & $\sigma_{\mathrm{loop}}$ [nm] & \multicolumn{6}{c}{raw contrast at 2, 3, 5, 8, 12, 16\,$\lambda/D$}\\\midrule
+E2E & 22.6 & 2.17e-4 & 1.63e-4 & 1.10e-4 & 8.84e-5 & 1.01e-4 & 6.35e-5\\
+budget & 23.3 & 2.68e-4 & 1.86e-4 & 1.17e-4 & 8.85e-5 & 1.01e-4 & 6.77e-5\\\bottomrule
+\end{tabular}}\par\vspace{1mm}
+{\nt Within 6\,\% beyond 5\,$\lambda/D$, budget 13--19\,\% pessimistic at 2--3\,$\lambda/D$;\enspace static residual 0.4\,nm (6.5\,nm without slope null: backup).}
 \end{frame}
 
 % ---- E2E check without slope null (pyramid reference slopes not subtracted) ----

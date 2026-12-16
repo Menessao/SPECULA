@@ -228,7 +228,7 @@ def psd_axes(ax, ylab=None, xl=(0.1, 500), yl=None):
 def fig_s05():
     a = A.atmosphere(A.YML, SEE)
     h = np.array(a['h']) / 1e3
-    f, ax = fig_mm(53, 66)
+    f, ax = fig_mm(50, 62)
     ax.plot(a['frac'], h, '-o', color=NAVY, ms=4)
     ax.set(xlabel='$C_n^2$ fraction', ylabel='Altitude [km]', xlim=(0, 0.65), ylim=(0.08, 22), yscale='log')
     ax.set_yticks([0.1, 0.3, 1, 3, 10], ['0.1', '0.3', '1', '3', '10'])
@@ -240,6 +240,25 @@ def fig_s05():
     b.xaxis.label.set_color(ORANGE)
     b.grid(False)
     save(f, 's05_fig')
+    # telescope pupil and DM actuator map: 24 x 24 grid (pitch D/23.1, from the influence functions) cut at 12.25 pitches = 468
+    pup = [x.data for x in fits.open(f'{CAL}/pupilstop/dm468_160pix_160pixels.fits') if x.data is not None][0] > 0
+    g = np.arange(24) - 11.5
+    X, Y = np.meshgrid(g, g)
+    keep = np.hypot(X, Y) <= 12.25
+    print('actuators:', keep.sum())
+    pitch = 6.92 / 160                              # actuator pitch in pupil diameters (influence-function centroids)
+    f, ax = fig_mm(30, 62, 2, 1)
+    ax[0].imshow(np.where(pup, 1.0, np.nan), cmap=matplotlib.colors.ListedColormap([NAVY]), origin='lower', extent=(-0.5, 0.5, -0.5, 0.5))
+    ax[0].set_title(f'Pupil, {a["D"]:.2f} m', pad=2)
+    th = np.linspace(0, 2 * np.pi, 200)
+    for r_ in (0.5, 0.5 * 0.32):
+        ax[1].plot(r_ * np.cos(th), r_ * np.sin(th), color=GREY, lw=0.8)
+    ax[1].plot(X[keep] * pitch, Y[keep] * pitch, 'o', color=NAVY, ms=1.6, mew=0)
+    ax[1].set_title(f'DM, {keep.sum()} actuators', pad=2)
+    for x in ax:
+        x.set(xlim=(-0.56, 0.56), ylim=(-0.56, 0.56), aspect='equal')
+        x.axis('off')
+    save(f, 's05_sys')
 
 
 def fig_s11():
@@ -290,9 +309,9 @@ def fig_s12():
         ax[1].plot(nu[1:], np.abs(sp.B['aa'][1:, 1, k - 1]) * s[1] * s[k - 1], color=c, lw=lw, label=lab)
     psd_axes(ax[0], '$|S_{jk}|$ [nm$^2$/Hz]', xl=(0.2, 500), yl=(1e-9, 1e6))
     psd_axes(ax[1], xl=(0.2, 500), yl=(1e-9, 1e6))
-    for x, t in zip(ax, ('Turbulence', 'Aliasing (40×40)')):
+    for x, t, loc in zip(ax, ('Turbulence', 'Aliasing (40×40)'), ('lower left', 'upper right')):
         x.set_title(t)
-        x.legend(loc='lower left')
+        x.legend(loc=loc)
     save(f, 's12_fig')
 
 
@@ -318,12 +337,12 @@ def fig_s13():
     ax[1].plot([], [], color=GREY, lw=1.1, label='noise')
     ax[1].legend(loc='lower left', ncol=2)
 
-    def arr(x, p0, p1, text, c='k', tx=None, ha='left', va='center'):
+    def arr(x, p0, p1, text, c='k', tx=None, ha='left', va='center', alpha=1.0, fs=10):
         x.annotate('', p1, p0, arrowprops=dict(arrowstyle='-|>,head_width=0.18,head_length=0.4', lw=0.9, color=c,
-                                                shrinkA=0, shrinkB=0))
+                                                shrinkA=0, shrinkB=0, alpha=alpha))
         if tx is None:
             tx = (np.sqrt(p0[0] * p1[0]) * 1.12, np.sqrt(p0[1] * p1[1]))
-        x.text(*tx, text, color=c, ha=ha, va=va, fontsize=10)
+        x.text(*tx, text, color=c, ha=ha, va=va, fontsize=fs, alpha=alpha, linespacing=1.0)
 
     def cross(S, y):                    # first frequency (above 2 Hz) where S drops below y
         i = np.flatnonzero((nu > 2) & (S < y))[0]
@@ -339,11 +358,13 @@ def fig_s13():
         xa, xb = cross(S, y), cross(fast(S), y)
         arr(x, (xa / 1.6, y), (xb * 1.6, y), 'wind', tx=(xb * 1.9, y), ha='left')
     v1 = np.interp(1.2, nu, aa)
-    arr(ax[1], (1.5, v1 / 4), (1.5, v1 * k0 * 2), '1/OG$^2$', c=MP, tx=(1.5, v1 / 5), ha='center', va='top')
+    arr(ax[1], (1.5, v1 / 4), (1.5, v1 * k0 * 2), 'residual', c=MP, tx=(1.5, v1 / 5), ha='center', va='top')
+    ax[1].text(1.5, v1 / 5 / 5, '(1/OG$^2$)', color=MP, ha='center', va='top', fontsize=8)
     top, bot = max(N), min(N)
     arr(ax[1], (5.0, top * 3), (5.0, bot / 3), 'flux', tx=(5.0, top * 4), ha='center', va='bottom')
-    arr(ax[1], (20.0, bot / 3), (20.0, top * 3), 'RON', tx=(20.0, top * 4), ha='center', va='bottom')
-    arr(ax[1], (150.0, bot / 3), (150.0, top * 3), '1/OG$^2$', c=MP, tx=(150.0, top * 4), ha='center', va='bottom')
+    arr(ax[1], (20.0, bot / 3), (20.0, top * 3), 'RON', c=GREY, alpha=0.6, tx=(20.0, top * 4), ha='center', va='bottom')
+    arr(ax[1], (150.0, bot / 3), (150.0, top * 3), 'residual', c=MP, tx=(150.0, top * 4 * 5), ha='center', va='bottom')
+    ax[1].text(150.0, top * 4, '(1/OG$^2$)', color=MP, ha='center', va='bottom', fontsize=8)
     save(f, 's13_fig')
 
 
@@ -421,21 +442,49 @@ def fig_s15():
 
 
 def fig_s16():
+    """Aliasing slide, two steps: power (variance per mode + residual screens fed to the E2E), then shape
+    (analytical spectra vs sampling, E2E validation)."""
     sp = spectra()
-    f, ax = fig_mm(120, 45, 1, 2)
-    f.get_layout_engine().set(wspace=0.08)
+    # step 1: power
+    f = plt.figure(figsize=(120 / 25.4 * PPI / 300, 45 / 25.4 * PPI / 300))
+    sl, sr = f.subfigures(1, 2, width_ratios=(1.2, 1), wspace=0.06)
+    ax = sl.subplots()
     for nm_, ls in ((220, (0, (5, 2))), (54, (0, (2, 1.5)))):
         v = cal('aliasing', f'pyr{RMOD:.1f}_40x40_{nm_}modes_s{SEE:.1f}_aliasing.fits') ** 2
-        ax[0].loglog(np.arange(1, nm_ + 1), v, ls=ls, color=GREY, lw=1)
+        ax.loglog(np.arange(1, nm_ + 1), v, ls=ls, color=GREY, lw=1)
         print(f'aliasing 40x40, {nm_} modes: {np.sqrt(v.sum()):.1f} nm')
     for n, c in ((40, NAVY), (20, ORANGE), (10, PLUM)):
-        ax[0].loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1.1, label=f'{n}×{n}, {NM[n]} modes')
+        ax.loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1.1, label=f'{n}×{n}, {NM[n]} modes')
         print(f'aliasing {n}x{n}: {np.sqrt(alias_var(n).sum()):.1f} nm')
-    ax[0].set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Variance per mode', xlim=(1, NM[40]), ylim=(8e-3, 2e4))
-    ax[0].legend(loc='upper right', ncol=2, fontsize=8.5, columnspacing=1.0)
+    ax.plot([], [], color=GREY, lw=1, ls=(0, (5, 2)), label='40×40, 220 / 54 modes')
+    ax.set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Aliasing variance per mode', xlim=(1, NM[40]), ylim=(8e-3, 2e4))
+    ax.legend(loc='upper right', ncol=2, fontsize=8, columnspacing=1.0, handlelength=1.6)
+    modes, mask = basis()
+    M = bk.t(modes.astype(np.float32))
+    ph = next(screens(A.atmosphere(A.YML, SEE), mask, 1, seed=3))[0]
+    ax = sr.subplots(1, 2)
+    for x, N in zip(ax, (54, 350)):
+        r = ph - (ph @ M[:N].T / M.shape[1]) @ M[:N]
+        g = np.full(mask.shape, np.nan)
+        g[mask] = bk.n(r)
+        v = np.nanpercentile(np.abs(g), 99.5)
+        x.imshow(g, cmap='RdBu_r', vmin=-v, vmax=v, origin='lower')
+        x.set_title(f'first {N} removed\n{np.nanstd(g):.0f} nm rms', fontsize=9, pad=2)
+        x.axis('off')
+    sr.suptitle('Residual screens (E2E input)', fontsize=11)
+    save(f, 's16_pow')
+    # step 2: shape
     d = design(40, PHI['mid'])
     ntf = bk.n((d['F'] * d['loop'].Pd).abs() ** 2)
     w = bk.n(d['loop'].w) * FS
+    f, ax = fig_mm(120, 45, 1, 2, sharey=True)
+    f.get_layout_engine().set(wspace=0.18)
+    for n, c in ((40, NAVY), (20, ORANGE), (10, PLUM)):
+        m = spectra(n)
+        ax[0].plot(m.nu, m.S['aa'][40].real * alias_var(n)[40] / m.var('aa')[40], color=c, label=f'{n}×{n}')
+    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e-1))
+    ax[0].set_title('Analytical spectra, KL 41')
+    ax[0].legend(loc='lower left', fontsize=9)
     for n, K in ((40, ((1, TEAL), (41, ORANGE), (201, PLUM))), (20, ())):
         z = np.load(f'{os.path.dirname(OUT)}/ao_spectra/alias_nl_pyr{RMOD:.1f}_{n}x{n}_{NM[n]}modes_s{SEE:.1f}.npz')
         nu, E, m = z['nu'], z['Syy'].astype(float), spectra(n)
@@ -445,21 +494,15 @@ def fig_s16():
         if n == 40:
             L = [np.sqrt(sum(np.trapezoid(np.interp(nu[ib], w, ntf[k]) * S[k, ib], nu[ib]) * 2 for k in range(NM[n]))) for S in (E, an)]
             print(f'after the Wiener loop (NTF): E2E {L[0]:.2f}, analytical {L[1]:.2f} nm')
-        eb = np.geomspace(0.7, 600, 28)
-        bins = [(nu >= lo) & (nu < hi) for lo, hi in zip(eb[:-1], eb[1:])]
-        bins = [q for q in bins if q.any()]
-        for j in (1, 41, 201):
-            q = [E[j - 1, b].mean() / an[j - 1, b].mean() for b in bins]
-            print(f'  KL {j}: E2E / analytical per band, range {min(q):.2f}-{max(q):.2f}, median {np.median(q):.2f}')
         for j, c in K:
             ax[1].plot(nu[1:], E[j - 1, 1:], color=c, lw=0.7, alpha=0.55)
             ax[1].plot(m.nu, m.S['aa'][j - 1] * alias_var(n)[j - 1] / m.var('aa')[j - 1], '--', color=c, lw=1.5, label=f'KL {j}')
     ax[1].plot([], [], color=GREY, lw=0.8, label='E2E')
     ax[1].plot([], [], '--', color=GREY, lw=1.5, label='analytical')
-    psd_axes(ax[1], 'PSD [nm$^2$/Hz]', yl=(1e-8, 1e-1))
-    ax[1].set_title('Temporal spectra, 40×40')
+    psd_axes(ax[1], yl=(1e-8, 1e-1))
+    ax[1].set_title('E2E validation, 40×40')
     ax[1].legend(loc='lower left', ncol=2, fontsize=9)
-    save(f, 's16_fig')
+    save(f, 's16_shape')
 
 
 def fig_s23():
@@ -612,7 +655,8 @@ def fig_eb_pop():
     for n, c in ((40, MB), (20, MO), (10, MP)):
         ax.loglog(np.arange(1, NM[n] + 1), alias_var(n), color=c, lw=1.1, label=f'{n}×{n}')
     ax.set(xlabel='KL mode', ylabel='$\\sigma_a^2$ [nm$^2$]', title='Aliasing variance per mode', xlim=(1, NM[40]))
-    ax.legend(loc='upper right', fontsize=8.5)
+    ax.set_ylim(top=ax.get_ylim()[1] * 30)              # headroom: the legend sits above the curves
+    ax.legend(loc='upper center', ncol=3, fontsize=8.5, handlelength=1.2, columnspacing=1.0, borderaxespad=0.2)
     save(f, 'eb_e2e')
     # noise: shot (left) and read (right) noise per mode vs modulation, 40x40 at 100 phot/ms/subap
     f, ax = fig_mm(*POP['noise'], 1, 2, sharey=True)
@@ -667,14 +711,18 @@ def fig_og():
     # thumbnail: 5-pixel maxima keep the diagonal and the crosstalk visible at 6 mm
     T = np.log10(np.abs(M)[:350, :350].reshape(70, 5, 70, 5).max((1, 3)))
     plt.imsave(f'{DECK}/img/s09_Picture65.png', np.kron(T, np.ones((5, 5))), cmap='magma', vmin=-2.5, vmax=0)
-    K = list(G)
-    Y = np.array([G[k] for k in K])
+    # SVD on 24 curves: 3 seeings x 4 residual levels x 220 / 350 corrected modes (the 220-mode PC IMs give all 350 OGs)
+    G2 = {(s, l, 220): fits.getdata(og_file(40, s, l).replace('_350modes_', '_220modes_').replace(f'{OUT}/og350', f'{CAL}/optgains'))
+          for s in see for l in LEVELS}
+    K = [(s, l, 350) for s in see for l in LEVELS] + list(G2)
+    Y = np.array([G[k[:2]] if k[2] == 350 else G2[k] for k in K], float)
     mu = Y.mean(0)
     U, s, Vt = np.linalg.svd(Y - mu, full_matrices=False)
     i = (79, 299)                   # KL 80 and 300
     W = (np.linalg.inv(Vt[:2][:, i]) @ Vt[:2]).T          # OG^ - mean = W (OG_p - mean_p)
     amp = np.linalg.norm(W, axis=1)  # error on mode j per unit independent probe error
     print(f'probe-error amplification: max {amp.max():.2f} (KL {amp.argmax() + 1}), rms {np.sqrt(np.mean(amp ** 2)):.2f}')
+    print('eigenvalues s_k^2:', np.array2string(s ** 2, precision=3), 'first two:', (s[:2] ** 2).sum() / (s ** 2).sum())
 
     def loo(k):
         Z = np.delete(Y, k, 0)
@@ -682,8 +730,9 @@ def fig_og():
         return m + np.linalg.solve(B[:, i].T, (Y[k] - m)[list(i)]) @ B
     err = [np.abs(loo(k) - Y[k]).max() for k in range(len(Y))]
     f, ax = fig_mm(136, 46, 1, 3)
-    ax[0].bar(np.arange(1, 9), (s ** 2 / np.sum(s ** 2))[:8], color=NAVY, width=0.7)
-    ax[0].set(yscale='log', xticks=(1, 2, 4, 6, 8), xlabel='component k', ylabel='$s_k^2\\,/\\sum_i s_i^2$', title='Variance fraction')
+    nz = len(s) - 1                 # mean removed: rank len(Y) - 1, the last eigenvalue is 0 (round-off)
+    ax[0].bar(np.arange(1, nz + 1), s[:nz] ** 2 / s[0] ** 2, color=NAVY, width=0.7)
+    ax[0].set(yscale='log', xticks=(1, 5, 10, 15, 20), xlabel='component k', ylabel='$s_k^2\\,/\\,s_1^2$', title=f'Eigenvalues ({len(Y)} curves)')
     sg = np.sign(Vt[:2].sum(1))
     ax[1].plot(j, mu - mu.mean(), color=MB, lw=1.4, label='$\\overline{\\mathbf{OG}}$')
     for q, c in ((0, MO), (1, MY)):
@@ -693,8 +742,8 @@ def fig_og():
     ax[1].set(xlabel='KL mode', title='Mean and first two components')
     ax[1].set_ylim(top=ax[1].get_ylim()[1] + 0.045)
     ax[1].legend(loc='upper right', ncol=3, columnspacing=0.8, handlelength=1.2)
-    for k, c in ((K.index((1.0, LEVELS[0])), NAVY), (K.index((2.0, LEVELS[3])), ORANGE)):
-        ax[2].plot(j, Y[k], color=c, lw=3, alpha=0.35, label=f'true, {K[k][0]:g}″')
+    for k, c in ((K.index((1.0, LEVELS[0], 350)), NAVY), (K.index((2.0, LEVELS[3], 220)), ORANGE)):
+        ax[2].plot(j, Y[k], color=c, lw=3, alpha=0.35, label=f'true, {K[k][0]:g}″, N={K[k][2]}')
         ax[2].plot(j, loo(k), '--', color=c, lw=1, label='2-point rec.')
         ax[2].plot(j[list(i)], Y[k][list(i)], 'o', color=c, ms=5)
     ax[2].set(xlabel='KL mode', ylabel='Optical gain', title='Two-probe reconstruction')
@@ -726,7 +775,7 @@ def fig_fix():
             print(f'fixed point {s}", {phi / SUB:g} phot/ms/subap: residual per iteration', np.round(h, 2), 'mean OG', round(float(og.mean()), 3))
     for k, (r, g) in enumerate(zip(np.sqrt(xo), og_cal)):
         ax1.plot(np.arange(1, NM[40] + 1), g, color=GREY, lw=0.7, alpha=0.8, zorder=1,
-                 label=f'calibrated: {np.sqrt(xo[0]):.0f}–{np.sqrt(xo[-1]):.0f} nm in-band' if k == 0 else None)
+                 label='calibrated' if k == 0 else None)
     ax1.set(xlabel='KL mode', ylabel='Optical gain', title='2″, ' + flux_tex(lo), xlim=(1, NM[40]))
     ax1.legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, 0.97), ncol=2, columnspacing=1.0)
     save(f, 's17_fix')
@@ -777,7 +826,7 @@ def iir6(loop, c2):
     return c
 
 
-def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], note=None, record=True):
+def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], record=True):
     d = design(40, phi)
     og = d['og']
     L = C.Loop(spectra(), FS, DELTA, alias_var=alias_var(40), og=og, noise=noise0(40, phi) / og ** 2, modes=[j],
@@ -809,9 +858,8 @@ def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], note=None, record=Tru
     al = sp.S['aa'][j].real * L.s[0]
     ax[1].fill_between(nu, al, 1e-30, color='#F6D9C5', lw=0)
     ax[1].axhline(L.noise[0] / FS, color='#444444', ls=':', lw=1.2)
-    yl0 = (1e-6, 1e11) if j == 0 else (1e-9, 1e5)          # tip: headroom for the note (top right)
-    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=yl0)
-    psd_axes(ax[1], yl=(1e-8, 1e1) if j == 0 else (1e-9, 1e0))
+    psd_axes(ax[0], 'PSD [nm$^2$/Hz]', yl=(1e-9, 1e8))         # same limits for every mode (slides side by side)
+    psd_axes(ax[1], yl=(1e-9, 1e1))
     tw = []
     for x, lab in zip(ax, ('|RTF|$^2$', '|NTF|$^2$')):
         y = x.twinx()
@@ -821,21 +869,13 @@ def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], note=None, record=Tru
             T = F * L.Pd if 'NTF' in lab else 1 - F * L.Pd
             y.loglog(f[1:], bk.n(T.abs() ** 2)[0, 1:], color=CTRL[k], ls='--' if k == 'wiener' else '-', label=NAME[k],
                      zorder=4 if k == 'wiener' else 3)
-        y.set(ylabel=lab, ylim=(1e-8, 1e5 if j == 0 and 'RTF' in lab else 1e2))
+        y.set(ylabel=lab, ylim=(1e-8, 1e2))
         y.grid(False)
     # one legend, right panel (left panel kept free for the vibration note)
     hs = [matplotlib.lines.Line2D([], [], color=CTRL[k], ls='--' if k == 'wiener' else '-', label=NAME[k]) for k in kinds]
     hs += [matplotlib.patches.Patch(color='#F6D9C5', label='aliasing'), matplotlib.lines.Line2D([], [], color='#444444', ls=':', lw=1.2, label='noise')]
     y.legend(handles=hs, loc='lower left', ncol=3, columnspacing=0.8, handlelength=1.3, handletextpad=0.4, fontsize=9,
              frameon=True, framealpha=0.9, edgecolor='none')
-    if note:
-        tw[0].text(0.03, 0.96, note, fontsize=9, va='top', ha='left', multialignment='left', linespacing=1.15, zorder=6,
-                   transform=ax[0].transAxes)
-        for f0 in [v_[1] for v_ in VIB]:
-            yp = np.interp(f0, fine, turb + v) * 1.5
-            tw[0].annotate('', (f0, yp), (0.40, 0.83), xycoords=ax[0].transData, textcoords=ax[0].transAxes, zorder=6,
-                           arrowprops=dict(arrowstyle='-|>,head_width=0.18,head_length=0.4', lw=0.9, color='#444444', alpha=0.45,
-                                           shrinkA=0, shrinkB=1))
     ax[0].set_title('Disturbance and rejection')
     ax[1].set_title('Aliasing, noise and NTF')
     save(fig, name)
@@ -845,8 +885,7 @@ def _tip(vib, kinds, name, filt=None, j=0, phi=PHI['mid'], note=None, record=Tru
 def fig_tip():
     hi = PHI['hi']
     _tip(False, ('leaky', 'iir2', 'wiener'), 's27_fig', phi=hi)
-    fl = _tip(True, ('leaky', 'iir2', 'wiener'), 's28_fig_noiir6', phi=hi,
-              note='low frequency line: +2 complex poles\nhigh frequency line: AVC')
+    fl = _tip(True, ('leaky', 'iir2', 'wiener'), 's28_fig_noiir6', phi=hi)
     _tip(True, ('leaky', 'iir2', 'iir6', 'wiener'), 's28_fig', fl, phi=hi)
     _tip(False, ('leaky', 'iir2', 'wiener'), 's28_kl200', j=199)
 
@@ -887,7 +926,7 @@ def fig_s43():
 def fig_s42():
     d, j = design(40, PHI['mid']), 40
     L = d['loop']
-    f, ax = fig_mm(56, 70, 3, 1, height_ratios=(1.25, 1, 0.45))
+    f, ax = fig_mm(56, 70, 2, 1, height_ratios=(1.25, 1))
     w = bk.n(L.w) * FS
     ax[0].plot(w[1:], bk.n(L.Sp[j])[1:] / FS, color=MB, label='$S_p$: measured')
     ax[0].plot(w[1:], bk.n(L.Xi[j].abs())[1:] / FS, color=MO, label='|Ξ|: to predict')
@@ -905,20 +944,8 @@ def fig_s42():
     ax[1].set_ylim(0, 100 * kk.max() * 1.45)
     ax[1].legend(loc='upper right', handlelength=1.0, fontsize=8.5)
     causal, allk = k[:L.N // 2].sum(), k.sum()
-    parts = [(100 * causal / var, MB, 'corrected'), (100 * (allk - causal) / var, '#BFC4CB', 'causality'),
-             (100 * (var - allk) / var, MO, 'noise')]
-    Jr = parts[1][0] + parts[2][0]
-    x0 = 0
-    for v_, c_, lab in parts[1:]:           # what is left: J* = causality + noise, in % of J*
-        ax[2].barh(0, 100 * v_ / Jr, left=x0, color=c_, height=0.5)
-        big = v_ / Jr > 0.3
-        ax[2].text(x0 + 50 * v_ / Jr if big else 100, 0.32, f'{lab} {100 * v_ / Jr:.0f}%', fontsize=8.5,
-                   ha='center' if big else 'right', va='bottom', color=c_ if not big else '#444444')
-        x0 += 100 * v_ / Jr
-    ax[2].set(xlim=(0, 100), ylim=(-0.35, 0.85), yticks=[], xlabel='share of J* [%]',
-              title=f'J* = {Jr:.2f}% of $\\sigma_\\phi^2$')
-    ax[2].grid(False)
-    print('s42: corrected / causality / noise [%]', [round(p_[0], 2) for p_ in parts], 'J*/var', 1 - causal / var, 'bound J/var', d['J'][j] / var)
+    print('s42: corrected / causality / noise [%]', [round(100 * x, 2) for x in (causal / var, (allk - causal) / var, (var - allk) / var)],
+          'J*/var', 1 - causal / var, 'bound J/var', d['J'][j] / var)
     save(f, 's42_fig')
 
 
@@ -979,10 +1006,11 @@ def fig_s29():
     ax.axhline(d['J'][j], color=NAVY, label='WFS 1 alone')
     ax.set(xlabel='$\\sigma_2/\\sigma_1$', ylabel='$\\sigma^2_{loop}$ [nm$^2$] (Wiener)', title='KL 41, ' + flux_tex(PHI['lo']))
     ax.set_xticks([0.5, 1, 2, 5, 10], ['0.5', '1', '2', '5', '10'])
-    ax.set_ylim(top=2.2 * d['J'][j])
+    ax.set_ylim(top=2.6 * d['J'][j])
     hh, ll = ax.get_legend_handles_labels()
     order = [ll.index(k) for k in ('WFS 2 alone', 'WFS 1 alone')] + [i for i, k in enumerate(ll) if k not in ('WFS 2 alone', 'WFS 1 alone')]
-    ax.legend([hh[i] for i in order], [ll[i] for i in order], loc='upper left')
+    ax.legend([hh[i] for i in order], [ll[i] for i in order], loc='upper left', fontsize=8.5, handlelength=1.4,
+              borderaxespad=0.2, labelspacing=0.25)
     save(f, 's29_fig')
 
 
@@ -1181,7 +1209,7 @@ def fig_s33():
         for v, c, lab in zip(t, (MO, MY, MP), ('lag', 'aliasing', 'noise')):
             x.semilogy(r, v @ P, color=c, label=lab)
         _contrast_axes(x, r, flux_tex(p))
-        x.set_ylim(10 ** np.floor(np.log10(pf[(r >= 0.5) & (r <= 24)].min())), 1e-1)
+        x.set_ylim(1e-8, 1e-1)
         x.legend(ncol=2, loc='upper right')
     ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
     save(f, 's33_terms')
@@ -1208,7 +1236,7 @@ def fig_s33():
     a_, b_ = _multi_sel(g)
     sg = MU.split()
     f, ax = fig_mm(144, 48, 1, 2, sharey=True)
-    for x, p in zip(ax, (PHI['hi'], PHI['lo'])):
+    for x, p in zip(ax, (PHI['hi'], PHI['mid'])):
         i = int(np.argmin(np.abs(g['phis'] / p - 1)))
         x.semilogy(r, g['J40'][i] @ P + pf, color=NAVY, lw=1.6, label='single')
         x.semilogy(r, sg['J2'][i] @ P + pf, '--', color=NAVY, lw=1.3, alpha=0.55, label='single, 2× flux')
@@ -1288,6 +1316,61 @@ def fig_s33_int():
     ax[0].set_ylabel('Raw contrast (perfect coronagraph)')
     f.legend(*ax[0].get_legend_handles_labels(), loc='outside right center')
     save(f, 's33_multi_int')
+
+
+def fig_concl():
+    """Conclusions: raw contrast of leaky vs IIR2 at 1.5", 100 phot/ms/subap, budget (exact PSF) and E2E (slope null)."""
+    f, ax = fig_mm(68, 34)
+    for case, k in (('leaky_sn', 'leaky'), ('iir2m_sn', 'iir2')):
+        d = np.load(f'{OUT}/e2e/{case}/profiles.npz')
+        ax.semilogy(d['rE'], d['cE'], color=CTRL[k], lw=1.6, label=f'{NAME[k]}, E2E')
+        ax.semilogy(d['r'], d['exact'], '--', color=CTRL[k], lw=1.2, label=f'{NAME[k]}, budget')
+        print(case, 'loop residual budget', round(float(np.sqrt(d['J'].sum())), 1), 'nm')
+    ax.set(xlabel='Separation [λ/D]', ylabel='Raw contrast', xlim=(0.5, 20), ylim=(3e-5, 1e-1), title='1.5″, 100 phot/ms/subap')
+    ax.legend(loc='upper right', ncol=2, fontsize=8, columnspacing=0.8, handlelength=1.6)
+    save(f, 's_concl_ctrl')
+
+
+def dm_plant(f0=2000.0, zeta=0.2, n=12, os_=2000):
+    """Discrete plant taps p_m (m = 0..n-1): ZOH command -> 2nd-order DM (f0, zeta) -> frame-integrating WFS, total
+    2-frame delay (p = delta_{m,2} without dynamics)."""
+    from scipy.signal import lsim, lti
+    T = 1 / FS
+    t = np.arange(n * os_) * T / os_
+    w = 2 * np.pi * f0
+    u = (t < T).astype(float)
+    y = lsim(lti([w * w], [1, 2 * zeta * w, w * w]), u, t)[1] if f0 else u
+    y = np.concatenate([np.zeros(os_), y[:-os_]])                    # one frame of read-out delay
+    return np.array([y[(m - 1) * os_:m * os_].mean() if m else 0.0 for m in range(n)])
+
+
+def fig_persp():
+    """Perspectives: continuous |RTF|^2 = |1 - G(f) F(e^{2 pi i f T})|^2 of the same integrator (gain 0.5, 1 kHz, 2-frame
+    delay) with a pure delay and with a lightly damped DM (zeta 0.01); G = WFS frame average x read-out frame x ZOH x DM,
+    F = C / (1 + C P) with P the sampled plant. 1 kHz resonance: averaged out by the WFS frame (sampled loop unchanged,
+    the DM rings); 600-800 Hz make this loop unstable; 1.1 kHz aliases to 100 Hz."""
+    T, g = 1 / FS, 0.5
+    fr = np.linspace(0.5, 2 * FS, 8000)
+    z1 = np.exp(-2j * np.pi * fr * T)
+    Cz = g / (1 - z1)
+    f, ax = fig_mm(60, 34)
+    for (f0, lab, c, lw) in ((0, 'pure delay', MB, 1.8), (1100.0, 'DM: 1.1 kHz, ζ = 0.01', MO, 1.1)):
+        p = dm_plant(f0, 0.01, n=400) if f0 else np.eye(400)[2]
+        ch = g * p.astype(complex)                                    # (1 - z^-1) + g P(z): coefficients of z^-m
+        ch[:2] += [1, -1]
+        P = np.polynomial.polynomial.polyval(z1, p)
+        w, x = 2 * np.pi * f0, 2j * np.pi * fr
+        H = w * w / (x * x + 2 * 0.01 * w * x + w * w) if f0 else 1.0
+        G = (np.sinc(fr * T) * np.exp(-1j * np.pi * fr * T)) ** 2 * np.exp(-2j * np.pi * fr * T) * H
+        R = np.abs(1 - G * Cz / (1 + Cz * P)) ** 2
+        print(lab, 'max closed-loop pole |z|', round(float(np.abs(np.roots(ch)).max()), 3), 'peak |RTF|^2', round(float(R.max()), 2),
+              'at', round(float(fr[R.argmax()])), 'Hz')
+        ax.plot(fr, R, color=c, lw=lw, label=lab)
+    ax.axvline(FS / 2, color=GREY, lw=0.8, ls=(0, (4, 3)))
+    ax.text(FS / 2 * 1.03, 11, 'Nyquist', color=GREY, fontsize=8, va='top')
+    ax.set(xlabel='Frequency [Hz]', ylabel='|RTF|$^2$', xlim=(0, 2 * FS), ylim=(0, 12), title=f'Integrator, gain {g}')
+    ax.legend(loc='upper right', fontsize=8.5)
+    save(f, 's_persp_rtf')
 
 
 if __name__ == '__main__':

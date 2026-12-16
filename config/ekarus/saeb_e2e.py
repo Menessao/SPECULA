@@ -3,7 +3,7 @@ E2E check of the SAEB budget (deck results/ekarus/saeb): the same per-mode leaky
 40x40 rMod 5 at 750 nm, 350 KL modes, 1 kHz, total delay 2 frames (IirFilter delay 1), 100 phot/ms/subap (mag MAG),
 1.5", fov 2", perfect coronagraph at 750 nm (PsfCoronagraph, Cavarroc), statistics after START.
 The budget designs the leaky gains on the OG-compensated measurement y / OG: the E2E filter is (G / OG) / (1 - leak z^-1).
-Cases (CASES): leaky at 1.5", 100 phot/ms/subap; IIR2 at 1.0", 1000 phot/ms/subap. The budget at another seeing scales
+Cases (CASES): leaky at 1.5", 100 phot/ms/subap; IIR2 at 1.0", 1000 phot/ms/subap; IIR2 at 1.5", 100 (iir2m). The budget at another seeing scales
 turbulence (r0), aliasing, OG table and fitting halo as fig_fix does; controllers re-optimised at the converged OG.
 usage: python saeb_e2e.py design | check | run | analyse  [case];  figure [cases]       (AO_DEVICE / --target: GPU 1)
 """
@@ -19,10 +19,11 @@ CALIB = '/raid1/mmenessini/calibration/ekarus'
 N, START, GPU = 350, 0.5, 1
 TOTAL = float(os.environ.get('E2E_TOTAL', 5.0))
 CASES = {'leaky': dict(kind='leaky', see=1.5, flux=100.0), 'iir2': dict(kind='iir2', see=1.0, flux=1000.0),
-         'iir2r': dict(kind='iir2', see=1.0, flux=1000.0, sens=10.0)}      # iir2r: diagnostic, |S| <= 10 dB
+         'iir2r': dict(kind='iir2', see=1.0, flux=1000.0, sens=10.0),      # iir2r: diagnostic, |S| <= 10 dB
+         'iir2m': dict(kind='iir2', see=1.5, flux=100.0)}                  # iir2m: IIR2 at the leaky operating point
 # *_sn: the same controllers (coefficients and budget of the base case) with the pyramid slope null subtracted in PyrSlopec:
 # the turbulence-averaged null of the aliasing calibration (mean slopes on 350-mode-corrected screens at the case seeing)
-CASES.update({k + '_sn': dict(CASES[k], base=k, sn=True) for k in ('leaky', 'iir2')})
+CASES.update({k + '_sn': dict(CASES[k], base=k, sn=True) for k in ('leaky', 'iir2', 'iir2m')})
 CASE = sys.argv[2] if len(sys.argv) > 2 else 'leaky'
 BASE = CASES[CASE].get('base', CASE)
 KIND, SEEING, FLUX = CASES[CASE]['kind'], CASES[CASE]['see'], CASES[CASE]['flux']

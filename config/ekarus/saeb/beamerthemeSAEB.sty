@@ -53,10 +53,28 @@
   {\color{teal}\rule{\linewidth}{0.9pt}}\par\vspace{-3mm}%
 }
 
+% ---------- numbered references ----------
+% \defref{key}{Author+Year}{Title} (preamble); \rf{key} or \rf{key1,key2} in the text: superscript number (first use
+% in the deck numbers it), and the reference is listed at the bottom of every page that shows the superscript.
+\newcounter{refno}
+\gdef\refsused{}
+\newcommand{\defref}[3]{\expandafter\gdef\csname refA@#1\endcsname{#2}\expandafter\gdef\csname refT@#1\endcsname{#3}}
+\newcommand{\rf@one}[1]{\@ifundefined{refN@#1}{\stepcounter{refno}\expandafter\xdef\csname refN@#1\endcsname{\arabic{refno}}}{}%
+  \edef\rf@tmp{\noexpand\in@{,#1,}{,\refsused,}}\rf@tmp
+  \ifin@\else\xdef\refsused{\ifx\refsused\@empty\else\refsused,\fi#1}\fi}
+\newcommand{\rf}[1]{\def\rf@sep{}\textsuperscript{\@for\rf@k:=#1\do{\rf@sep\expandafter\rf@one\expandafter{\rf@k}%
+  \csname refN@\rf@k\endcsname\def\rf@sep{,}}}}
+\newcommand{\printrefs}{\ifx\refsused\@empty\else
+  \begin{tikzpicture}[remember picture,overlay]
+  \node[anchor=south east,align=right,inner sep=0pt,font=\fontsize{5}{6.2}\selectfont,text=muted]
+    at ($(current page.south east)+(-14mm,2.75mm)$)
+    {\@for\rf@k:=\refsused\do{\textsuperscript{\csname refN@\rf@k\endcsname}\textbf{\csname refA@\rf@k\endcsname}, \csname refT@\rf@k\endcsname\\}};
+  \end{tikzpicture}\fi\gdef\refsused{}}
+
 % ---------- footer ----------
 \newcommand{\eventline}{GRD seminar, Marseille, 17.12.2026}
 \setbeamertemplate{footline}{%
-  \hspace*{8mm}%
+  \printrefs\hspace*{8mm}%
   \raisebox{3.2mm}{\fontsize{5}{6}\selectfont\color{muted}\eventline}%
   \hfill
   \raisebox{3.2mm}{\fontsize{6}{7}\selectfont\bfseries\color{teal}\insertframenumber}%
@@ -91,15 +109,17 @@
   \foreach \r/\o in {4/0.9,8/0.8,12/0.7,16/0.6,20/0.5,24/0.4,28/0.3}{\draw[#2,line width=0.7pt,opacity=\o] (#1) circle (\r mm);}
   \fill[#3] (#1) circle (3.2mm);}
 
-% ---------- section divider: \divider{bar colour}{title} ----------
-\newcommand{\divider}[2]{%
+% ---------- section divider: \divider[kicker]{bar colour}{title} ----------
+\newcommand{\divider}[3][]{%
   {\setbeamercolor{background canvas}{bg=navy}
    \setbeamertemplate{footline}{\hfill\raisebox{3.2mm}{\fontsize{6}{7}\selectfont\color{white!60!navy}\insertframenumber}\hspace*{8mm}}
    \begin{frame}
      \begin{tikzpicture}[remember picture,overlay]
        \rings{$(current page.center)+(52mm,0)$}{white!25!navy}{white!30!navy}
-       \node[anchor=south west,text=white,font=\fontsize{26}{30}\selectfont\bfseries,inner sep=0pt] at ($(current page.west)+(11mm,2mm)$) {#2};
-       \fill[#1] ($(current page.west)+(11mm,-4.5mm)$) rectangle ++(13mm,-1.1mm);
+       \node[anchor=south west,text=white,font=\fontsize{26}{30}\selectfont\bfseries,inner sep=0pt] (dt) at ($(current page.west)+(11mm,2mm)$) {#3};
+       \if\relax\detokenize{#1}\relax\else
+         \node[anchor=south west,text=white!65!navy,font=\normalsize,inner sep=0pt] at ($(dt.north west)+(0,3mm)$) {#1};\fi
+       \fill[#2] ($(current page.west)+(11mm,-4.5mm)$) rectangle ++(13mm,-1.1mm);
      \end{tikzpicture}
    \end{frame}}}
 

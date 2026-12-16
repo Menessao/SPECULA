@@ -18,6 +18,9 @@ n_subaps = np.array([10,20,40])
 max_modes = np.array([54,220,350])
 n_modes = np.array([54,220,350]) #np.array([220,350])
 seeings = np.array([1.0,1.25,1.5,1.75,2.0])
+# seeing in file names: one decimal when exact (s1.0, s1.5: existing products), else two (s1.25, s1.75);
+# the simulation always gets the full value (':1.1f' used to run 1.25 and 1.75 as 1.2 and 1.8)
+stag = lambda s: f'{s:.1f}' if abs(round(s, 1) - s) < 1e-9 else f'{s:.2f}'
 
 max_pup_dist = 60
 min_pup_dist = 14
@@ -88,28 +91,28 @@ for i,n_subap in enumerate(n_subaps):
             for seeing in seeings:
                 tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_{N:1.0f}modes'
                 # rec_tag = tag+f'_{N:1.0f}modes'
-                if not os.path.exists(os.path.join(aliaspath,tag+f'_s{seeing:1.1f}_aliasing.fits')):
+                if not os.path.exists(os.path.join(aliaspath,tag+f'_s{stag(seeing)}_aliasing.fits')):
                     overrides = ("{"
                                 f"pyr.pup_diam: {n_subap:.1f}, "
                                 f"pyr.pup_dist: {pup_dist:.1f}, "
                                 f"pyr.mod_amp: {rMod:.1f}, "
                                 f"dm.nmodes: {N:1.0f}, "
                                 f"pyr_slopes.pupdata_object: 'pyr_pupdata_{n_subap:.0f}x{n_subap:.0f}', "
-                                f"seeing_random.constant: {seeing:1.1f}, "
+                                f"seeing_random.constant: {float(seeing)}, "
                                 "}")
                     write_yaml_overrides(input_string=overrides)
                     run_specula('calib_aliasing.yml')
                     rec = fits.getdata(os.path.join(root_dir,'rec',tag+'.fits'))
                     signals = fits.getdata(os.path.join(root_dir,'scratch_aliasing','pyr_signals.fits'))
-                    fits.writeto(os.path.join(aliaspath,tag+f'_s{seeing:1.1f}_raw_signals.fits'),signals,overwrite=True)
-                    fits.writeto(os.path.join(aliaspath,tag+f'_s{seeing:1.1f}_slopes_null.fits'),np.mean(signals,axis=0),overwrite=True)
+                    fits.writeto(os.path.join(aliaspath,tag+f'_s{stag(seeing)}_raw_signals.fits'),signals,overwrite=True)
+                    fits.writeto(os.path.join(aliaspath,tag+f'_s{stag(seeing)}_slopes_null.fits'),np.mean(signals,axis=0),overwrite=True)
 
                     frame = np.mean(fits.getdata(os.path.join(root_dir,'scratch_aliasing','frames.fits')),axis=0)
-                    fits.writeto(os.path.join(aliaspath,tag+f'_s{seeing:1.1f}_frame_null.fits'),frame,overwrite=True)
+                    fits.writeto(os.path.join(aliaspath,tag+f'_s{stag(seeing)}_frame_null.fits'),frame,overwrite=True)
 
                     modes = (rec @ signals.T).T
                     alias_rms = np.std(modes,axis=0)
-                    fits.writeto(os.path.join(aliaspath,tag+f'_s{seeing:1.1f}_aliasing.fits'),alias_rms,overwrite=True)
+                    fits.writeto(os.path.join(aliaspath,tag+f'_s{stag(seeing)}_aliasing.fits'),alias_rms,overwrite=True)
 
 corr_levels = np.array([[0.995,0.5],[0.99,0.4],[0.9,0.2],[0.8,0.0]])
 
@@ -133,7 +136,7 @@ for i,n_subap in enumerate(n_subaps):
                 # im = im[:,:N]
                 rec = np.linalg.pinv(im)
                 for seeing in seeings:
-                    tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{seeing:1.1f}_{N:1.0f}modes_c{corr_levels[j,0]:1.3f}-{corr_levels[j,1]:1.3f}'
+                    tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{stag(seeing)}_{N:1.0f}modes_c{corr_levels[j,0]:1.3f}-{corr_levels[j,1]:1.3f}'
                     if not os.path.exists(os.path.join(ogpath,tag+'_og_pl.fits')):
                         simpc_tag = tag+'_simpc_pl'
                         temp_im_tag = tag+'_pcim_temp'
@@ -154,7 +157,7 @@ for i,n_subap in enumerate(n_subaps):
                                     f"main.total_time: {max_modes[-1]*0.001*2*ncycles}, "
                                     f"scale_random.constant_mul_data: '{cvec_fname}', "
                                     f"pyr_slopes.pupdata_object: 'pyr_pupdata_{n_subap:.0f}x{n_subap:.0f}', "
-                                    f"seeing_random.constant: {seeing:1.1f}, "
+                                    f"seeing_random.constant: {float(seeing)}, "
                                     f"pyr_im_calibrator.im_tag: '{temp_im_tag}', "
                                     "}")
                         write_yaml_overrides(input_string=overrides)
