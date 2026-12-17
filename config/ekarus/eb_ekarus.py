@@ -9,6 +9,8 @@ usage (from config/ekarus, specula env; AO_DEVICE=cuda:N picks the GPU):
   python eb_ekarus.py [options] best KIND SEEING     # exact all-mode residuals + term split at the optima
   python eb_ekarus.py [options] plot                 # figures + table of one configuration
   python eb_ekarus.py compare 40x40_350modes 20x20_220modes ...   # totals of several configurations
+  python eb_ekarus.py [--throughput 0.1 --band-center 750 --bandwidth 300 --diameter 1.82 --obstruction 0.33
+                       --sr-wavelength 650] sr 40x40_350modes 20x20_220modes   # SR vs guide-star magnitude (Vega)
   bash run_eb_ekarus.sh NSUB NMODES [GPU_A GPU_B]     # the same as 'run', parallel on two GPUs
 options: --nsub 40 --nmodes 350 --seeings 1 1.5 2 --rmods 0 1 2 3 4 5 --fs 100 200 500 750 1000 1200 1400
          --flux-e 1 10 100 1e3 1e4 1e5 (photoelectrons per ms per subap) --latency 1e-3 --phot-per-e 24 --kinds ...
@@ -492,6 +494,78 @@ def compare(names, kinds=('iir2', 'wiener')):
     print('saved', f'{ROOT}/compare_{"_vs_".join(names)}.png', flush=True)
 
 
+# ------------------------------------------------------------------------------------------------ magnitudes and SR
+VEGA = f'{ROOT}/vega_k93_array.fits'       # Kurucz Vega model (arte package): wavelength [A], F_lambda [erg/s/cm2/A]
+PHOT = dict(throughput=0.10, band_center=750.0, bandwidth=300.0, diameter=1.82, obstruction=0.33, sr_wavelength=650.0)
+
+
+def vega_photons(center_nm, width_nm):
+    """photons / s / cm^2 of a magnitude-0 (Vega) star in the top-hat band [center - width/2, center + width/2]."""
+    w, f = fits.getdata(VEGA).astype(float)
+    x = np.linspace((center_nm - width_nm / 2) * 10, (center_nm + width_nm / 2) * 10, 4001)
+    return float(np.trapezoid(np.interp(x, w, f) * x * 1e-8 / (6.62607e-27 * 2.99792e10), x))
+
+
+def flux_m0(throughput, band_center, bandwidth, diameter, obstruction, **_):
+    """incident photons per ms per 40x40 subaperture at the WFS for a magnitude-0 star (before the 1/PHOT_PER_E)."""
+    area = np.pi / 4 * (diameter * 100) ** 2 * (1 - obstruction ** 2)
+    return vega_photons(band_center, bandwidth) * area * throughput * 1e-3 / SUB
+
+
+def magnitude(flux, **phot):
+    return 2.5 * np.log10(flux_m0(**{**PHOT, **phot}) / np.asarray(flux))
+
+
+def strehl(total_nm, lam_nm):
+    return np.exp(-(2 * np.pi * np.asarray(total_nm) / lam_nm) ** 2)
+
+
+def sr_vs_mag(names, kinds=KINDS, **phot):
+    """SR (Marechal, total residual incl. fitting) at PHOT['sr_wavelength'] vs guide-star magnitude, several
+    configuration folders; figure + csv in ROOT."""
+    import matplotlib.pyplot as plt
+    ph = {**PHOT, **{k: v for k, v in phot.items() if v is not None}}
+    f0, lam = flux_m0(**ph), ph['sr_wavelength']
+    tabs = {n: table(f'{ROOT}/{n}')[0] for n in names}
+    see = sorted({s for t in tabs.values() for s in t}, key=float)
+    cols = (S.MB, S.MO, S.MG, S.MP, S.MY)
+    style = dict(iir2=dict(ls='-', marker='s'), wiener=dict(ls='--', marker='o'), leaky=dict(ls=':', marker='^'))
+    tag = '_vs_'.join(names)
+    rows = []
+    f, ax = S.fig_mm(200, 70, 1, len(see), sharex=True, sharey=True, squeeze=False)
+    for c, s in enumerate(see):
+        for (n, t), col in zip(tabs.items(), cols):
+            for kind in kinds:
+                r = t.get(s, {}).get(kind, [])
+                if not r:
+                    continue
+                m = 2.5 * np.log10(f0 / np.array([q['flux'] for q in r]))
+                sr = strehl([q['total'] for q in r], lam)
+                ax[0, c].plot(m, sr, color=col, ms=3.5, lw=1.3 if kind == 'iir2' else 0.9,
+                              label=f'{n.split("_")[0]}, {S.NAME[kind]}', **style[kind])
+                ex = np.array([q['og_extrap'] == 'above' for q in r], bool)
+                if ex.any():
+                    ax[0, c].plot(m[ex], sr[ex], 'x', color='k', ms=6, zorder=5)
+                rows += [(n, s, kind, q['flux'], q['flux_e'], mm, q['total'], v, q['rmod'], q['fs'], q['camera'])
+                         for q, mm, v in zip(r, m, sr)]
+        ax[0, c].set(title=f'seeing {float(s):g}″', xlabel=f'Guide-star magnitude (Vega, {ph["band_center"] - ph["bandwidth"] / 2:.0f}'
+                     f'–{ph["band_center"] + ph["bandwidth"] / 2:.0f} nm)', ylim=(0, 1))
+    ax[0, 0].set_ylabel(f'SR at {lam:g} nm')
+    ax[0, -1].legend(loc='upper right', fontsize=7.5)
+    f.suptitle(f'D = {ph["diameter"]} m, obstruction {ph["obstruction"]:g}, throughput {ph["throughput"]:g} to the WFS, '
+               f'{PHOT_PER_E:g} phot/e$^-$; m = 0: {f0:.0f} phot/ms/subap$_{{40×40}}$; SR = exp(-(2πσ/λ)$^2$), σ incl. fitting; ×: OG extrapolated above the calibrated residuals',
+               fontsize=8, color=S.GREY)
+    f.savefig(f'{ROOT}/sr_vs_mag_{tag}.png')
+    f.savefig(f'{ROOT}/sr_vs_mag_{tag}.pdf')
+    plt.close(f)
+    with open(f'{ROOT}/sr_vs_mag_{tag}.csv', 'w') as fh:
+        fh.write(f'# {json.dumps(ph)}; m=0: {f0:.1f} incident phot/ms/subap40\n')
+        fh.write('config,seeing,controller,flux_phot_ms_subap40,flux_e_ms_subap40,magnitude,total_nm,sr,best_rmod,best_fs_hz,camera\n')
+        for x in rows:
+            fh.write(','.join(str(v) if isinstance(v, str) else f'{v:.4g}' for v in x) + '\n')
+    print('saved', f'{ROOT}/sr_vs_mag_{tag}.png', f'(m = 0: {f0:.0f} phot/ms/subap)', flush=True)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[1], formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--nsub', type=int, default=40)
@@ -504,11 +578,15 @@ def main(argv=None):
     p.add_argument('--latency', type=float, default=1e-3, help='[s], after the frame of integration')
     p.add_argument('--phot-per-e', type=float, default=24.0)
     p.add_argument('--kinds', nargs='+', default=KINDS)
-    p.add_argument('stage', choices=('run', 'spectra', 'search', 'best', 'plot', 'compare'))
+    for k, v in PHOT.items():
+        p.add_argument('--' + k.replace('_', '-'), type=float, default=None, help=f'sr stage (default {v})')
+    p.add_argument('stage', choices=('run', 'spectra', 'search', 'best', 'plot', 'compare', 'sr'))
     p.add_argument('args', nargs='*')
     a = p.parse_args(argv)
     if a.stage == 'compare':
         return compare(a.args)
+    if a.stage == 'sr':
+        return sr_vs_mag(a.args, a.kinds, **{k: getattr(a, k) for k in PHOT})
     configure(a.nsub, a.nmodes or {40: 350, 20: 220, 10: 54}[a.nsub], a.seeings, a.rmods, a.fs, a.flux_e, a.latency,
               a.phot_per_e)
     if a.stage == 'spectra':
