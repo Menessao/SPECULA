@@ -13,15 +13,18 @@ usage (from config/ekarus, specula env; AO_DEVICE=cuda:N picks the GPU):
                        --sr-wavelength 650] sr 40x40_350modes 20x20_220modes   # SR vs guide-star magnitude (Vega)
   bash run_eb_ekarus.sh NSUB NMODES [GPU_A GPU_B]     # the same as 'run', parallel on two GPUs
 options: --nsub 40 --nmodes 350 --seeings 1 1.5 2 --rmods 0 1 2 3 4 5 --fs 100 200 500 750 1000 1200 1400
-         --flux-e 1 10 100 1e3 1e4 1e5 (photoelectrons per ms per subap) --latency 1e-3 --phot-per-e 24 --kinds ...
+         --flux-e ... (photoelectrons per ms per subap; default 0.01 ... 1000 in half decades + the m = 0 flux)
+         --latency 1e-3 --phot-per-e 1 --kinds ...
 Every stage is resumable and caches every design (search_*.json): extending a grid only computes the new points. The
 physical parameters (latency, photons per e-, cameras) are stored in config.json and must match the existing results.
 
 Model (= saeb_figures.py, the SAEB deck):
 - flux: INCIDENT photons per ms per subaperture of the 40x40 grid (D/40 x D/40, the same unit for every sampling, so the
   configurations compare at equal stellar flux), BEFORE the loss outside the four pupils; converted to photoelectrons with
-  PHOT_PER_E (24, user value 2026-12-17); the noise uses flux x in-pupil fraction (null frame of that rMod and seeing),
-  so low modulation pays the loss. The grid is given in photoelectrons (--flux-e) and stored as incident photons.
+  PHOT_PER_E (default 1: the camera's 24 is an ADU conversion factor, not a QE, user 2026-12-17; results computed
+  with 24 were relabelled, the physics depends on photoelectrons only); the noise uses flux x in-pupil fraction (null
+  frame of that rMod and seeing), so low modulation pays the loss. The grid is given in photoelectrons (--flux-e) and
+  stored as incident photons. The default grid stops at the m = 0 flux (no brighter star is computed).
 - delay: one frame of WFS integration + a fixed latency: Delta = 1 + latency fs frames (exact fractional plant).
 - noise: EMCCD, shot + read noise per pixel per frame, through the reconstructor of that rMod; two settings chosen per
   flux like rMod and fs: 'em600' (gain 600: RON 0.4 e-, excess noise F^2 = 2 on the photon-noise variance) or 'g1'
@@ -61,16 +64,16 @@ KINDS = ('wiener', 'leaky', 'iir2')
 cal = S.cal
 
 # configuration (set by configure())
-N, NMODES, LAT, PHOT_PER_E = 40, 350, 1e-3, 24.0
+N, NMODES, LAT, PHOT_PER_E = 40, 350, 1e-3, 1.0
 SEEINGS = (1.0, 1.5, 2.0)
 RMODS = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0)
 FSS = (100.0, 200.0, 500.0, 750.0, 1000.0, 1200.0, 1400.0)
-FLUX = PHOT_PER_E * np.logspace(0, 5, 6)
+FLUX = PHOT_PER_E * np.logspace(-2, 3, 11)
 OUT, SUBM = None, None
 
 
-def configure(nsub=40, nmodes=350, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=tuple(np.logspace(0, 5, 6)),
-              latency=1e-3, phot_per_e=24.0, check=True):
+def configure(nsub=40, nmodes=350, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=tuple(np.logspace(-2, 3, 11)),
+              latency=1e-3, phot_per_e=1.0, check=True):
     global N, NMODES, LAT, PHOT_PER_E, SEEINGS, RMODS, FSS, FLUX, OUT, SUBM
     N, NMODES, LAT, PHOT_PER_E = int(nsub), int(nmodes), float(latency), float(phot_per_e)
     SEEINGS, RMODS, FSS = (tuple(sorted(float(x) for x in v)) for v in (seeings, rmods, fs))
@@ -152,11 +155,33 @@ def og_file(rm, s, c):
     raise FileNotFoundError(t)
 
 
+def pcim_file(rm, s, c):
+    t = f'pyr{rm:.1f}_{N}x{N}_s{s:.1f}_{NMODES}modes_c{c[0]:.3f}-{c[1]:.3f}_simpc_pl.fits'
+    for f in (f'{S.OUT}/og350/{t}', f'{CAL}/pcim/{t}'):
+        if os.path.exists(f):
+            return f
+    raise FileNotFoundError(t)
+
+
+def og_calibrated(rm, s, c):
+    """OG of one calibrated level: the optgains file, or diag(R . IM_PC) (the deck's definition) when the file is
+    unphysical. Found 2026-12-17: the 10x10 optgains files are garbage (OG -700..+2500) while their IM_PC give
+    0.08-0.95; for 20x20 file and diag(R . IM_PC) agree in the mean (< 0.5 %), per mode within 14 %; 40x40 identical."""
+    og = fits.getdata(og_file(rm, s, c))[:NMODES].astype(float)
+    if og.min() > 0.02 and og.max() < 1.5:
+        return og
+    R = fits.getdata(f'{CAL}/rec/pyr{rm:.1f}_{N}x{N}_{NMODES}modes.fits', 1).astype(float)
+    P = fits.getdata(pcim_file(rm, s, c)).astype(float)
+    print(f'  OG of pyr{rm:.1f} {N}x{N} {s}" c{c[0]}: optgains file unphysical ({og.min():.1f}..{og.max():.1f}), '
+          f'using diag(R . IM_PC)', flush=True)
+    return np.einsum('ij,ji->i', R, P[:, :NMODES])
+
+
 @lru_cache(None)
 def og_table(rm, s):
     lam = spectra(rm).var('pp')[:NMODES] * (s / S.SEE) ** (5 / 3)        # turbulence: the same for every rMod
     r2 = np.array([np.sum((1 - S.corr_profile(c, NMODES)) ** 2 * lam) for c in S.LEVELS])
-    og = np.array([fits.getdata(og_file(rm, s, c))[:NMODES] for c in S.LEVELS], float)
+    og = np.array([og_calibrated(rm, s, c) for c in S.LEVELS], float)
     i = np.argsort(r2)
     return r2[i], og[i]
 
@@ -373,6 +398,8 @@ def table(out_dir=None):
             continue
         kind, s = f.split('_')[1], f.split('_')[2][1:]
         d = np.load(f'{out_dir}/{f}')
+        if not np.isclose(float(d['flux']) / cfg['phot_per_e'], cfg['flux_e'], rtol=1e-3).any():
+            continue                                    # cached point outside the configured grid
         t = d['terms'].sum(1)
         fs = float(d['fs'])
         rows = res.setdefault(s, {}).setdefault(kind, [])
@@ -496,7 +523,7 @@ def compare(names, kinds=('iir2', 'wiener')):
 
 # ------------------------------------------------------------------------------------------------ magnitudes and SR
 VEGA = f'{ROOT}/vega_k93_array.fits'       # Kurucz Vega model (arte package): wavelength [A], F_lambda [erg/s/cm2/A]
-PHOT = dict(throughput=0.10, band_center=750.0, bandwidth=300.0, diameter=1.82, obstruction=0.33, sr_wavelength=650.0)
+PHOT = dict(throughput=0.10, band_center=750.0, bandwidth=300.0, diameter=1.82, obstruction=0.33, sr_wavelength=750.0)
 
 
 def vega_photons(center_nm, width_nm):
@@ -510,6 +537,12 @@ def flux_m0(throughput, band_center, bandwidth, diameter, obstruction, **_):
     """incident photons per ms per 40x40 subaperture at the WFS for a magnitude-0 star (before the 1/PHOT_PER_E)."""
     area = np.pi / 4 * (diameter * 100) ** 2 * (1 - obstruction ** 2)
     return vega_photons(band_center, bandwidth) * area * throughput * 1e-3 / SUB
+
+
+def default_flux_e(phot_per_e=1.0, **phot):
+    """0.01 ... 1000 e-/ms/subap40 in half decades (m ~ 13.8 ... 1.3 with the default photometry) + the m = 0 flux."""
+    f0 = flux_m0(**{**PHOT, **{k: v for k, v in phot.items() if v is not None}}) / phot_per_e
+    return [float(f'{x:.4g}') for x in np.logspace(-2, 3, 11) if x < f0] + [float(f'{f0:.4g}')]
 
 
 def magnitude(flux, **phot):
@@ -539,6 +572,7 @@ def sr_vs_mag(names, kinds=KINDS, **phot):
                 r = t.get(s, {}).get(kind, [])
                 if not r:
                     continue
+                r = [q for q in r if q['flux'] <= f0 * 1.001]          # nothing brighter than m = 0
                 m = 2.5 * np.log10(f0 / np.array([q['flux'] for q in r]))
                 sr = strehl([q['total'] for q in r], lam)
                 ax[0, c].plot(m, sr, color=col, ms=3.5, lw=1.3 if kind == 'iir2' else 0.9,
@@ -573,10 +607,11 @@ def main(argv=None):
     p.add_argument('--seeings', type=float, nargs='+', default=SEEINGS)
     p.add_argument('--rmods', type=float, nargs='+', default=RMODS)
     p.add_argument('--fs', type=float, nargs='+', default=FSS)
-    p.add_argument('--flux-e', type=float, nargs='+', default=list(np.logspace(0, 5, 6)),
-                   help='photoelectrons per ms per 40x40 subaperture (incident photons / phot-per-e)')
+    p.add_argument('--flux-e', type=float, nargs='+', default=None,
+                   help='photoelectrons per ms per 40x40 subaperture (incident photons / phot-per-e); default 0.01 ... 1000 '
+                        'in half decades + the flux of a magnitude-0 star (photometry options)')
     p.add_argument('--latency', type=float, default=1e-3, help='[s], after the frame of integration')
-    p.add_argument('--phot-per-e', type=float, default=24.0)
+    p.add_argument('--phot-per-e', type=float, default=1.0)
     p.add_argument('--kinds', nargs='+', default=KINDS)
     for k, v in PHOT.items():
         p.add_argument('--' + k.replace('_', '-'), type=float, default=None, help=f'sr stage (default {v})')
@@ -587,7 +622,8 @@ def main(argv=None):
         return compare(a.args)
     if a.stage == 'sr':
         return sr_vs_mag(a.args, a.kinds, **{k: getattr(a, k) for k in PHOT})
-    configure(a.nsub, a.nmodes or {40: 350, 20: 220, 10: 54}[a.nsub], a.seeings, a.rmods, a.fs, a.flux_e, a.latency,
+    flux_e = a.flux_e or default_flux_e(a.phot_per_e, **{k: getattr(a, k) for k in PHOT})
+    configure(a.nsub, a.nmodes or {40: 350, 20: 220, 10: 54}[a.nsub], a.seeings, a.rmods, a.fs, flux_e, a.latency,
               a.phot_per_e)
     if a.stage == 'spectra':
         for rm in RMODS:
