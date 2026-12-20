@@ -95,7 +95,15 @@ def newton(K, B, c, iters=150):
     mu, small = 1e-3, 0
     for _ in range(iters if np.isfinite(f) else 0):
         s = torch.diagonal(H).abs().clamp(min=1e-12).sqrt()
-        e, V = torch.linalg.eigh(H / s[:, None] / s)
+        A = H / s[:, None] / s
+        if not bool(torch.isfinite(A).all()):            # keep the last finite-cost point
+            print('  newton: non-finite Hessian, stopped at cost', round(f, 4), flush=True)
+            break
+        try:
+            e, V = torch.linalg.eigh(A)
+        except torch.linalg.LinAlgError:                 # the GPU solver can fail on ill-conditioned matrices
+            print('  newton: GPU eigh failed, using the CPU', flush=True)
+            e, V = (y.to(A.device) for y in torch.linalg.eigh(A.cpu()))
         x = c - ((V @ ((V.mT @ (g / s)) / (e.abs() + mu))) / s).reshape(c.shape)
         new = ev(x)
         if np.isfinite(new[0]) and new[0] < f:
