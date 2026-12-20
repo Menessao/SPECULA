@@ -704,17 +704,17 @@ class Loop:
         ch = torch.nn.functional.pad(ch, (0, n - ch.shape[-1])) + torch.nn.functional.pad(bn, (0, n - bn.shape[-1]))
         return _schur_stable(ch)
 
-    def optimize(self, kind='iir2', modes=None, sens_max_db=20.0, n_coarse=2 ** 12, n_random=6,
+    def optimize(self, kind='iir2', modes=None, sens_max_db=None, n_coarse=2 ** 12, n_random=6,
                  iters=(60, 30, 30), seed=1, verbose=False):
         """Batched optimisation of one SISO controller per mode ('int', 'leaky', 'iir2', 'iir3'): all modes
         and starts at once (damped Newton with exact Hessians on a stable-pole parametrisation;
-        closed-loop stability by Schur-Cohn, |S| <= sens_max_db as a stiff penalty). Coarse grid
+        closed-loop stability by Schur-Cohn, |S| <= sens_max_db (default SENS_MAX_DB, inf = no limit) as a stiff penalty). Coarse grid
         (n_coarse), warm start from the neighbouring modes, polish on this loop's grid.
         iters: Newton iterations of the three phases."""
         t0 = time.time()
         sel = np.arange(len(self.modes)) if modes is None else np.searchsorted(self.modes, modes)
         coarse = self if n_coarse >= self.N else self._resampled(n_coarse)
-        smin = 10 ** (-sens_max_db / 10)
+        smin = 10 ** (-(SENS_MAX_DB if sens_max_db is None else sens_max_db) / 10)
         th0, fam0 = _starts(kind, n_random, seed)                        # (S, P), (S,)
         nm = len(sel)
         ar = torch.arange(nm, device=bk.DEV64)
@@ -808,16 +808,18 @@ class FirController:
         return f'FirController({self.kind}({self.order}), {len(self.modes)} modes)'
 
 
-RHO = 0.9995            # controller pole radius limit (as sd_model)
+RHO = 1 - 1e-9          # controller pole radius limit: 1 (not exactly, to keep C / (1 + C P) finite at DC); 0.9995 until 2026-12-18
+RHO_LEAK = RHO          # the same for the leak of the leaky integrator
+SENS_MAX_DB = 20.0      # default limit on |S| in Loop.optimize; np.inf: none
 INT_POLE = 1 - 1e-9     # 'int': pure integrator; the pole is not exactly 1 only to keep C / (1 + C P) finite at DC
 
 
 def _theta_to_ba(kind, th, fam=None):
-    """Stable-pole parametrisation. leaky: (log g, logit(lambda / RHO)). iir2: (b0, b1, b2, u, v)
+    """Stable-pole parametrisation. leaky: (log g, logit(lambda / RHO_LEAK)). iir2: (b0, b1, b2, u, v)
     with the pole pair either complex (fam True: r = RHO sigmoid(u), angle = pi sigmoid(v)) or real
     (p_i = RHO tanh(u), RHO tanh(v)); iir3: (b0..b3, w, u, v), extra real pole RHO tanh(w)."""
     if kind == 'leaky':
-        g, lam = torch.exp(th[..., 0]), RHO * torch.sigmoid(th[..., 1])
+        g, lam = torch.exp(th[..., 0]), RHO_LEAK * torch.sigmoid(th[..., 1])
         return g[..., None], torch.stack([torch.ones_like(g), -lam], -1)
     if kind == 'int':                                                # (log g,): g / (1 - z^-1)
         g = torch.exp(th[..., 0])
@@ -843,7 +845,7 @@ def _logit(x):
 def _ba_to_theta(kind, b, a):
     """inverse of _theta_to_ba (starts): returns (theta, family)."""
     if kind == 'leaky':
-        return np.array([np.log(b[0]), _logit(-a[1] / RHO)]), True
+        return np.array([np.log(b[0]), _logit(-a[1] / RHO_LEAK)]), True
     if kind == 'int':
         return np.array([np.log(b[0])]), True
     rts = np.roots(a[:3]) if len(a) > 2 and a[2] != 0 else np.array([-a[1], 0.0])
@@ -893,8 +895,9 @@ def _objective(loop, kind, th, fam, sel, jref, smin):
     F = C / (1 + Lw)
     J = loop.cost_F(F, sel) / jref
     # sensitivity limit as a stiff quadratic penalty on the log margin (violation ~1e-3 dB)
-    marg = torch.log((1 + Lw).abs() ** 2).amin(-1) - np.log(smin)
-    J = J + 1e3 * torch.relu(-marg) ** 2
+    if smin > 0:
+        marg = torch.log((1 + Lw).abs() ** 2).amin(-1) - np.log(smin)
+        J = J + 1e3 * torch.relu(-marg) ** 2
     ok = loop._cl_stable(b, a) & torch.isfinite(J)
     return J, ok
 
