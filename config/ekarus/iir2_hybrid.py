@@ -5,6 +5,7 @@ Hybrid controller: IIR2 up to mode CUT(flux), smooth leaky integrator (leaky_smo
 usage (config/ekarus, specula env, AO_DEVICE=cuda:N); needs the files of leaky_smooth.py, iir2_law.py and iir2_families.py:
   python iir2_hybrid.py onepole            # test: cost of ONE real pole + two zeros (p2 = 0), mode by mode
   python iir2_hybrid.py modes [TOL]        # IIR2 up to CUT mode by mode, sequence of minima without jumps (TOL: % per mode)
+  python iir2_hybrid.py unjump [TOL WL]    # then: cheap jumps removed (neighbour's coefficients or between two own minima)
   python iir2_hybrid.py plot               # coefficients, residuals vs the Wiener bound, csv
   python iir2_hybrid.py spectra V SEEING FLUX [MODES ...]
 Results: results/ekarus/eb_ekarus/40x40_350modes/leaky_smooth/iir2_hybrid*
@@ -221,6 +222,70 @@ def modes(tol=3.0):
         print(f'{v:g} m/s: {time.time() - t0:.0f} s', flush=True)
 
 
+def from_feats(x):
+    """b, a from feats()."""
+    p1, p2, zm, zh, dc = np.moveaxis(x, -1, 0)
+    n = np.stack([np.ones_like(zm), -2 * zm, zm ** 2 - np.sign(zh) * zh ** 2], -1)
+    return (np.exp(5 * dc) * (1 - p1) * (1 - p2) / n.sum(-1))[..., None] * n, np.stack([np.ones_like(p1), -(p1 + p2), p1 * p2], -1)
+
+
+def unjump(tol=3.0, wl=0.1, quiet=False):
+    """remove the cheap jumps of modes(), no curve: each mode takes one of its own minima, a minimum of a mode close by, or a point
+    between two of its own minima, if it costs the mode < tol % rms over its best; path with the least sum (step / 0.1)^2 + wl loss [%]."""
+    tot = []
+    for v in LS.WIND:
+        cell = Q.Cell(LS.RM, LS.FS, v / LS.V0)
+        for c in conds(v):
+            n, h, (d, r, _) = CUT[c[2]], dict(np.load(hname(*c))), load(*c)
+            raw = [h.get('raw_' + k, h[k]) for k in 'ba']
+            K = I.Cond(cell.loop(c[1], c[2], d['og']))
+            K.W = T(d['W'])
+            J, mm = h['minJ'], np.arange(n)
+            own = np.concatenate([feats(*(x[:n] for x in raw))[None], feats(h['minb'], h['mina'])])
+            own[1:][~np.isfinite(J)] = np.nan
+            cand = [own]
+            for k in (1, 2, 3, 5, 8):
+                for sg in (-k, k):
+                    cand.append(own[:5, np.clip(mm + sg, 0, n - 1)])
+            for i in range(4):
+                for j in range(i + 1, 5):
+                    cand += [((1 - q) * own[i] + q * own[j])[None] for q in (0.2, 0.4, 0.6, 0.8)]
+            f = np.concatenate(cand)
+            b, a = from_feats(np.nan_to_num(f, nan=0.5))
+            # the minima themselves exactly (feats clips the zeros)
+            b[:1], a[:1], b[1:len(own)], a[1:len(own)] = raw[0][:n], raw[1][:n], h['minb'], h['mina']
+            tb, ta = T(b), T(a)
+            ct = K._poly(tb) / K._poly(ta)
+            J1 = K.cost_F(ct / (1 + ct * K.Pd), torch.arange(n, device=D))
+            J1 = torch.where(K._cl_stable(tb, ta) & torch.isfinite(J1), J1, torch.inf)
+            J1 = np.where(np.isfinite(f).all(-1), bk.n(J1), np.inf)
+            l = 100 * (np.sqrt(np.maximum(J1 / J1.min(0), 1)) - 1)
+            lc = np.where(l <= tol, wl * l, np.inf)
+            f = np.nan_to_num(f)
+            lev, back = lc[:, 0], []
+            for m in range(1, n):
+                s = ((f[:, m, None] - f[None, :, m - 1]) ** 2).sum(-1) / 0.01 + lev[None]
+                back.append(s.argmin(1))
+                lev = lc[:, m] + s.min(1)
+            k = [int(lev.argmin())]
+            for q in back[::-1]:
+                k.append(int(q[k[-1]]))
+            k = np.array(k[::-1])
+            new = [np.r_[x[k, mm], y[n:]] for x, y in zip((b, a), raw)]
+            run = lambda x: np.sqrt(Q.frozen(cell, C.Controller('iir2', *x, AR), c[1], c[2]))
+            rms, rms0, full = run(new), run(raw), run((d['b'][r['best'], AR], d['a'][r['best'], AR]))
+            st = lambda x: np.where(np.abs(np.diff(feats(*(y[:n] for y in x)), axis=0))[:, :4].max(1) > 0.15)[0] + 1
+            s0, s1 = st(raw), st(new)
+            lo = 100 * (np.sqrt(J1[k, mm][:9].sum() / J1.min(0)[:9].sum()) - 1)
+            tot.append((len(s0), len(s1), 100 * (rms / rms0 - 1), lo))
+            if not quiet:
+                print(*c, f'{rms0:.2f} -> {rms:.2f} nm ({100 * (rms / rms0 - 1):+.2f} %, modes 1-9 {lo:+.2f} %); unconstrained IIR2 {full:.2f}; steps > 0.15: {len(s0)} -> {len(s1)}, after modes {list(map(int, s1))}', flush=True)
+            h.update(b=new[0], a=new[1], raw_b=raw[0], raw_a=raw[1], rms=rms, rms_raw=rms0, rms_iir2=full, jumps=s1, og=Q.og_of(LS.RM, c[1], rms ** 2))
+            np.savez(hname(*c), **h)
+    x = np.array(tot)
+    print(f'tol {tol:g} wl {wl:g}: steps {x[:, 0].sum():.0f} -> {x[:, 1].sum():.0f}; extra residual mean {x[:, 2].mean():.2f}, worst {x[:, 2].max():.2f} %; modes 1-9 worst {x[:, 3].max():.2f} %', flush=True)
+
+
 def hname(v, s, f):
     return f'{LS.OUT}/iir2_minima/hybrid_V{v:g}_s{s:g}_f{f:g}.npz'
 
@@ -259,19 +324,18 @@ def plot():
     fig, ax = S.fig_mm(200, 175, 3, 3, sharex=True, sharey=True)
     with open(f'{LS.OUT}/iir2_hybrid_summary.csv', 'w') as fh:
         w = csv.writer(fh)
-        w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', 'last IIR2 mode', 'wiener [nm]', 'hybrid [nm]', 'hybrid, poles anywhere [nm]', 'leaky per mode [nm]', 'steps > 0.15 after modes'])
+        w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', 'last IIR2 mode', 'wiener [nm]', 'hybrid [nm]', 'IIR2 per mode, unconstrained [nm]', 'leaky per mode [nm]', 'steps > 0.15 after modes'])
         for r, s in enumerate(LS.SEE):
             for c, v in enumerate(LS.WIND):
                 y = []
                 for f in CUT:
                     d, lk = R[v, s, f], np.load(LS.fname(v, s, f))
-                    z = np.sqrt(lk['wiener']), float(d['rms']), float(d['rms_any']), np.sqrt(lk['mode|J'].sum())
+                    z = np.sqrt(lk['wiener']), float(d['rms']), float(d['rms_iir2']), np.sqrt(lk['mode|J'].sum())
                     y.append(z)
                     w.writerow([v, s, f, CUT[f], *(f'{x:.2f}' for x in z), ' '.join(map(str, d['jumps']))])
                 y = np.array(y) / np.array(y)[:, :1]
-                for i, (l, col) in enumerate((('Wiener bound', '#D62728'), ('Hybrid: IIR2 (real poles) to mode 50 / 100 / 150 / 200, smooth leaky above', '#2A78D6'), (None, None), ('Leaky, optimum of each mode', '#000000'))):
-                    if l:
-                        ax[r, c].plot(list(CUT), y[:, i], color=col, ls='-' if i else ':', marker='o', ms=3.5, lw=1.6, label=l)
+                for i, (l, col) in enumerate((('Wiener bound', '#D62728'), ('Hybrid: IIR2 (real poles) to mode 50 / 100 / 150 / 200, smooth leaky above', '#2A78D6'), ('IIR2, optimum of each mode, no constraint', '#FF7F0E'), ('Leaky, optimum of each mode', '#000000'))):
+                    ax[r, c].plot(list(CUT), y[:, i], color=col, ls='-' if i else ':', marker='o', ms=3.5, lw=1.6, label=l)
                 ax[r, c].set(xscale='log', ylim=(0.97, 1.5), title=f'$V_{{eff}}$ {v:g} m/s, seeing {s:g}″')
                 ax[r, c].set_xticks(list(CUT), [f'{f:g}' for f in CUT])
                 ax[r, c].xaxis.set_minor_locator(NullLocator())
@@ -305,4 +369,4 @@ def spectra(v=15.0, s=1.5, f=50.0, *ms):
 
 if __name__ == '__main__':
     LS.init()
-    dict(onepole=onepole, modes=modes, plot=plot, spectra=spectra)[sys.argv[1]](*[float(x) for x in sys.argv[2:]])
+    dict(onepole=onepole, modes=modes, unjump=unjump, plot=plot, spectra=spectra)[sys.argv[1]](*[float(x) for x in sys.argv[2:]])
