@@ -119,7 +119,8 @@ def cost(L, fam, th, sel):
 
 
 # ------------------------------------------------------------------------------------------------ optimisers
-def derivs(L, fam, th, sel):
+def derivs_autograd(L, fam, th, sel):
+    """reference for derivs (6 backward passes over every frequency: ~10x slower)."""
     th = th.detach().requires_grad_(True)
     J, ok = cost(L, fam, th, sel)
     g, = torch.autograd.grad(J.sum(), th, create_graph=True)
@@ -127,18 +128,75 @@ def derivs(L, fam, th, sel):
     return torch.where(ok, J.detach(), torch.inf), torch.nan_to_num(g.detach()), torch.nan_to_num(0.5 * (H + H.mT).detach())
 
 
-def newton(L, fam, th, sel, iters=25):
-    """independent damped Newton of every (start, mode)."""
-    J, g, H = derivs(L, fam, th, sel)
-    mu = 1e-3 * torch.linalg.eigvalsh(H).abs().amax(-1).clamp(min=1e-12)
-    for _ in range(iters):
-        e, V = torch.linalg.eigh(H)
-        x = th - (V @ ((V.mT @ g[..., None]) / (e.abs() + mu[..., None])[..., None]))[..., 0]
-        Jx, gx, Hx = derivs(L, fam, x, sel)
-        ok = Jx < J
-        th, J, g, H = (torch.where(ok.reshape(ok.shape + (1,) * (n.dim() - ok.dim())), n, o) for n, o in ((x, th), (Jx, J), (gx, g), (Hx, H)))
-        mu = torch.where(ok, mu / 3, mu * 4)
-    return th, J
+@torch.no_grad()
+def _derivs_ba(L, b, a, sel):
+    """J / W, gradient and Hessian in y = (b0, b1, b2, a1, a2), closed form. F = N / D, D = A + N P (N, A: polynomials b, a):
+    dF/dN = A / D^2, dF/dA = -N / D^2, and every y_i multiplies a power of z^-1, so that all the sums are moments in z^-k."""
+    Z = L.z1[:, None] ** torch.arange(5, device=D)
+    N, A = b.to(Z.dtype) @ Z[:, :3].mT, a.to(Z.dtype) @ Z[:, :3].mT
+    iD = 1 / (A + N * L.Pd)
+    F, S = N * iD, L.Sp[sel]
+    G = F.conj() * S - L.Xi[sel]
+    J = L.var_phi[sel] + ((F.conj() * S - 2 * L.Xi[sel]) * F).real.sum(-1)
+    u, v = A * iD ** 2, -N * iD ** 2
+    g = 2 * torch.cat([((G * u) @ Z[:, :3]).real, ((G * v) @ Z[:, 1:3]).real], -1)
+    G3 = G * iD
+    nn, na, aa = (2 * (G3 * x @ Z).real for x in (-2 * L.Pd * u, (N * L.Pd - A) * iD ** 2, -2 * v))
+    uu, vv, uv = ((x * S).to(Z.dtype) for x in (u.abs() ** 2, v.abs() ** 2, u.conj() * v))
+    uu, vv, up, um = (2 * (x @ y).real for x, y in ((uu, Z[:, :3]), (vv, Z[:, :3]), (uv, Z[:, :3]), (uv, Z[:, :3].conj())))
+    H = torch.zeros(J.shape + (5, 5), dtype=J.dtype, device=J.device)
+    k = (0, 1, 2, 1, 2)                                  # power of z^-1 of each y_i
+    for i in range(5):
+        for j in range(i, 5):
+            d = k[j] - k[i]
+            h = (nn[..., k[i] + k[j]] + uu[..., abs(d)] if j < 3 else aa[..., k[i] + k[j]] + vv[..., abs(d)] if i > 2
+                 else na[..., k[i] + k[j]] + (up[..., d] if d >= 0 else um[..., -d]))
+            H[..., i, j] = H[..., j, i] = h
+    W = L.W[sel]
+    return J / W, g / W[..., None], H / W[..., None, None]
+
+
+def derivs(L, fam, th, sel):
+    """J / W, gradient and Hessian in th: closed form in (b, a), then the chain rule of the parametrisation (small tensors)."""
+    th = th.detach().requires_grad_(True)
+    b, a = to_ba(fam, th)
+    y = torch.cat([b, a[..., 1:].expand(b.shape[:-1] + (2,))], -1)
+    J, gy, Hy = _derivs_ba(L, b.detach(), a.detach(), sel)
+    ok = L._cl_stable(b.detach(), a.detach()) & torch.isfinite(J) & (b.detach().sum(-1) > 0)
+    gr = lambda x, **k: torch.autograd.grad(x, th, allow_unused=True, **k)[0]
+    Dy = torch.stack([gr(y[..., i].sum(), retain_graph=True) for i in range(5)], -2)      # dy_i / dth_j
+    s = gr((gy * y).sum(), create_graph=True)
+    C2 = [gr(s[..., i].sum(), retain_graph=True) if s.requires_grad else None for i in range(5)]
+    H = Dy.mT @ Hy @ Dy + torch.stack([torch.zeros_like(th) if x is None else x for x in C2], -1)
+    return torch.where(ok, J, torch.inf), torch.nan_to_num(s.detach()), torch.nan_to_num(0.5 * (H + H.mT).detach())
+
+
+def newton(L, fam, th, sel, iters=25, tol=1e-9, chunk=6000):
+    """independent damped Newton of every (start, mode) (th: starts x modes x 5, or modes x 5). An element stops after two steps
+    with a relative gain < tol, or when the damping explodes; all the elements still moving are one batch."""
+    sel = torch.as_tensor(np.asarray(bk.n(sel) if torch.is_tensor(sel) else sel), device=D).expand(th.shape[:-1]).reshape(-1)
+    shape, th = th.shape, th.detach().reshape(-1, th.shape[-1]).clone()
+    Jo = torch.empty(len(th), dtype=th.dtype, device=D)
+    for part in torch.arange(len(th), device=D).split(chunk):
+        idx, x0 = part, th[part]
+        J, g, H = derivs(L, fam, x0, sel[idx])
+        mu0 = 1e-3 * torch.linalg.eigvalsh(H).abs().amax(-1).clamp(min=1e-12)
+        mu, small = mu0.clone(), torch.zeros(len(idx), device=D)
+        Jo[idx] = J
+        for _ in range(iters):
+            e, V = torch.linalg.eigh(H)
+            x = x0 - (V @ ((V.mT @ g[..., None]) / (e.abs() + mu[..., None])[..., None]))[..., 0]
+            Jx, gx, Hx = derivs(L, fam, x, sel[idx])
+            ok = Jx < J
+            small = torch.where(ok & (J - Jx < tol * J.abs()), small + 1, torch.where(ok, 0 * small, small))
+            x0, J, g, H = (torch.where(ok.reshape(ok.shape + (1,) * (n.dim() - 1)), n, o) for n, o in ((x, x0), (Jx, J), (gx, g), (Hx, H)))
+            mu = torch.where(ok, mu / 3, mu * 4)
+            th[idx], Jo[idx] = x0, J
+            go = (small < 2) & (mu < 1e12 * mu0)
+            if not bool(go.any()):
+                break
+            idx, x0, J, g, H, mu, mu0, small = (q[go] for q in (idx, x0, J, g, H, mu, mu0, small))
+    return th.reshape(shape), Jo.reshape(shape[:-1])
 
 
 def penalty(M, lam):
