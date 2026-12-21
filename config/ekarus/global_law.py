@@ -7,7 +7,8 @@ usage (config/ekarus, specula env, AO_DEVICE=cuda:N):
   python global_law.py fit KIND [ORDER FEATS]  # leaky | iir2: orders in the mode and in the condition
   python global_law.py plot                # coefficients, residuals, csv
   python global_law.py spectra V SEEING FLUX [MODES ...]
-  python global_law.py check               # conditions between the grid points
+  python global_law.py check [ORDER]       # conditions between the grid points
+  python global_law.py compare             # 3 against 4 parameters along the modes
 Needs the files of trend_curves.py and smooth_law.py. Results: leaky_smooth/global_*
 """
 import sys
@@ -28,6 +29,8 @@ GM = dict(leaky=1.3, iir2=1.5)
 FEATS = dict(lin=((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)))                    # powers of x_V, x_s, x_f
 FEATS['quad_f'] = FEATS['lin'] + ((0, 0, 2), (1, 0, 1))
 FEATS['quad'] = FEATS['quad_f'] + ((2, 0, 0), (0, 2, 0), (1, 1, 0), (0, 1, 1))
+BETWEEN = [(v, s, f) for v in (10., 12.5, 15., 17.5, 20.) for s in (1., 2.) for f in (4.5, 14., 20., 27., 38., 70.)]   # only the margin is imposed here
+SUB = np.r_[0:30, 30:350:10]                                                      # modes of BETWEEN
 TRY = [(n, k) for n in (3, 4) for k in FEATS]
 
 
@@ -65,6 +68,7 @@ def stack(cs, kind):
 def solve(K, kind, J0, A, x, ms, iters=80):
     """damped Newton with the exact Hessian (see smooth_law.solve); A: (condition x mode, parameter)."""
     nq, W = x.shape[1], (0.5 / J0.sum(1, keepdim=True) + 0.5 / J0 / 350).reshape(-1) / len(J0)
+    W = torch.nn.functional.pad(W, (0, len(A) - len(W)))                          # rows of BETWEEN: no residual
 
     def ev(x, grad=True):
         with torch.set_grad_enabled(grad):
@@ -117,16 +121,19 @@ def fit(kind, *only):
         out = dict(np.load(fname(kind)))
         best = {(int(k.split('|')[0]), k.split('|')[1]): (np.inf, v) for k, v in out.items() if k.endswith('th')}
     K, J0 = stack(cs, kind)
+    for k in ('Sp', 'Xi', 'var_phi'):
+        x = getattr(K, k)
+        setattr(K, k, torch.cat([x, x.new_zeros((len(BETWEEN) * len(SUB),) + x.shape[1:])]))
     zs = [np.load(SL.name(*c)) for c in cs]
     ms = GM[kind] / (GM[kind] - 1)
     f = np.array(cs)[:, 2]
     for n, k in [(int(only[0]), only[1])] if only else TRY:
-        best.pop((n, k), None)
+        old = best.pop((n, k), None)
         t0, F = time.time(), phi(cs, k)
-        A = T(np.einsum('cj,mk->cmjk', F, bk.n(SL.basis(n))).reshape(len(cs) * 350, -1))
+        A = T(np.concatenate([np.einsum('cj,mk->cmjk', p, B).reshape(len(p) * len(B), -1) for B in [bk.n(SL.basis(n))] for p, B in ((F, B), (phi(BETWEEN, k), B[SUB]))]))
         c0 = np.array([z[f'{kind}|{n}|{GM[kind]:g}|c'] for z in zs])
-        S0 = []
-        for w in (np.ones(len(cs)), np.where(f > 2, 1, 1e-2)):                       # separate fits; those at 2 e- are irregular (IIR2)
+        S0 = [old[1]] if old else []                                               # refit of a version on disk: starts from it
+        for w in () if old else (np.ones(len(cs)), np.where(f > 2, 1, 1e-2)):                       # separate fits; those at 2 e- are irregular (IIR2)
             S0.append(np.linalg.lstsq(F * w[:, None], c0.reshape(len(cs), -1) * w[:, None], rcond=None)[0].reshape(-1, n, c0.shape[2]))
         for (n1, k1), (_, y) in best.items():                                       # smaller laws of the same family
             if n1 <= n and set(FEATS[k1]) <= set(FEATS[k]):
@@ -153,14 +160,14 @@ def fit(kind, *only):
             th = bk.n(solve(K, kind, J0, A, T(th.reshape(-1, th.shape[2])), t)[0]).reshape(th.shape)
         best[n, k] = val, th
         c = K._poly(b) / K._poly(a)
-        l = 100 * (np.sqrt(bk.n(K.cost_F(c / (1 + c * K.Pd))).reshape(36, 350).sum(1) / bk.n(J0).sum(1)) - 1)
+        l = 100 * (np.sqrt(bk.n(K.cost_F(c / (1 + c * K.Pd)))[:36 * 350].reshape(36, 350).sum(1) / bk.n(J0).sum(1)) - 1)
         out[f'{n}|{k}|th'], out[f'{n}|{k}|loss'] = th, l
         print(f'{kind} order {n}, {k} ({th.shape[0]} x {n} numbers per coefficient): extra residual mean {l.mean():.2f}, max {l.max():.2f} % at {cs[int(l.argmax())]}; by flux',
               *(f'{l[f == x].mean():.1f}' for x in TC.FLUX), f'; peak {m:.2f}, {len(S0)} starts, {time.time() - t0:.0f} s', flush=True)
         np.savez(fname(kind), **out)
 
 
-CHOICE = dict(leaky=(3, 'quad_f'), iir2=(3, 'quad_f'))
+CHOICE = dict(leaky=(3, 'quad_f'), iir2=(4, 'quad_f'))
 KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6'))
 LABEL = dict(leaky=('Gain', 'Leak'), iir2=('Gain $b_0$', 'Pole 1', 'Pole 2', 'Zeros, real part', 'Zeros, |imag. part|'))
 
@@ -297,9 +304,11 @@ def spectra(v=20.0, s=1.5, f=50.0, *ms):
     LS.spectra(v, s, f, modes=tuple(int(float(x)) for x in ms) or (5, 40, 130, 300), og=q['iir2|og'], name='global_spectra', ctrls=ct)
 
 
-def check():
+def check(order=None):
     """conditions never used in the fit: residual against the Wiener bound, compared with the grid conditions around them; margins on a dense grid (the
     margin depends on the controller and on the delay only)."""
+    if order:
+        CHOICE.update({k: (int(order), 'quad_f') for k in CHOICE})
     cell = {v: Q.Cell(LS.RM, LS.FS, v / LS.V0) for v in (10.0, 12.5, 15.0, 17.5, 20.0)}
     L = cell[15.0].loop(1.5, 50.0, np.load(TC.name(15.0, 1.5, 50.0))['iir2|og'])
     dense = [(v, s, f) for v in np.linspace(10, 20, 9) for s in np.linspace(1, 2, 7) for f in np.geomspace(2, 100, 13)]
@@ -320,6 +329,84 @@ def check():
         print((v, s, f), *(f'{k}: residual / Wiener {ratio(k, (v, s, f)):.3f}, grid conditions around {min(x := [ratio(k, c) for c in n]):.3f}-{max(x):.3f} (mean {np.mean(x):.3f})' for k, _, _ in KIND), flush=True)
 
 
+def compare(orders=(3, 4), feats='quad_f'):
+    """the same law with 3 and 4 parameters along the modes: curves along the modes and the conditions, loss."""
+    import csv
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.ticker import FuncFormatter, NullLocator
+    S, m, cs, FL, STY = LS.S, AR + 1, conds(), TC.FLUX, dict(zip(orders, ('--', '-')))
+    R, cell, loss = {c: np.load(TC.name(*c)) for c in cs}, {v: Q.Cell(LS.RM, LS.FS, v / LS.V0) for v in LS.WIND}, {}
+    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.2), (0.4, 1.02), (-1.02, 1.02), (-0.02, 1.0), (-0.02, 0.8)))
+    hs = [Line2D([], [], color=LS.COL[v], lw=2, label=f'$V_{{eff}}$ {v:g} m/s') for v in LS.WIND] + [Line2D([], [], color=S.GREY, ls=STY[n], lw=1.6, label=f'{n} parameters along the modes') for n in orders]
+
+    def save(fig, n):
+        for e in ('png', 'pdf'):
+            fig.savefig(f'{LS.OUT}/global_3vs4_{n}.{e}')
+        plt.close(fig)
+
+    for kind, _, _ in KIND:
+        nq, ms, fl = len(LABEL[kind]), (3, 30, 100, 300), np.geomspace(2, 100, 40)
+        fig, ax = S.fig_mm(230, 50 + 38 * nq, nq, len(FL), sharex=True, sharey='row')
+        fg, bx = S.fig_mm(230, 50 + 38 * nq, nq, len(ms), sharex=True, sharey='row')
+        for n in orders:
+            b, a, y = ctrl(kind, cs, (n, feats))
+            for i, c in enumerate(cs):
+                loss[kind, n, c] = 100 * (float(np.sqrt(Q.frozen(cell[c[0]], C.Controller(kind, b[i], a[i], AR), c[1], c[2]))) / float(R[c][kind + '|rms_opt']) - 1)
+                if c[1] == 1.5:
+                    for r in range(nq):
+                        ax[r, FL.index(c[2])].plot(m, y[i, :, r], color=LS.COL[c[0]], ls=STY[n], lw=1.4)
+            for v in LS.WIND:
+                y = ctrl(kind, [(v, 1.5, f) for f in fl], (n, feats))[2]
+                for j, i in enumerate(ms):
+                    for r in range(nq):
+                        bx[r, j].plot(fl, y[:, i - 1, r], color=LS.COL[v], ls=STY[n], lw=1.4)
+        for r in range(nq):
+            for k in range(4):
+                ax[r, k].set(xscale='log', xlim=(1, 350), ylim=YL[kind][r])
+                ax[r, k].xaxis.set_major_formatter(FuncFormatter(lambda u, _: f'{u:g}'))
+                bx[r, k].set(xscale='log', ylim=YL[kind][r])
+                bx[r, k].set_xticks(FL, [f'{f:g}' for f in FL])
+                bx[r, k].xaxis.set_minor_locator(NullLocator())
+            ax[r, 0].set_ylabel(LABEL[kind][r])
+            bx[r, 0].set_ylabel(LABEL[kind][r])
+        for k in range(4):
+            ax[0, k].set_title(f'{FL[k]:g} e$^-$/ms/subap', fontsize=9.5)
+            bx[0, k].set_title(f'KL mode {ms[k]}', fontsize=9.5)
+            ax[-1, k].set_xlabel('KL mode')
+            bx[-1, k].set_xlabel('Flux [e$^-$/ms/subap]')
+        for f, t in ((fig, 'coeffs'), (fg, 'vs_conditions')):
+            f.legend(handles=hs, loc='outside lower center', ncol=3, fontsize=9.5)
+            f.suptitle('Seeing 1.5″', fontsize=10.5)
+            save(f, f'{kind}_{t}')
+    fig, ax = S.fig_mm(200, 170, 3, 3, sharex=True, sharey=True)
+    for r, s in enumerate(LS.SEE):
+        for j, v in enumerate(LS.WIND):
+            x = ax[r, j]
+            for kind, t, col in KIND:
+                for n in orders:
+                    x.plot(FL, [loss[kind, n, (v, s, f)] for f in FL], color=col, ls=STY[n], marker='o', ms=3, lw=1.5, label=f'{t}, {n} parameters')
+            x.set(xscale='log', title=f'$V_{{eff}}$ {v:g} m/s, seeing {s:g}″')
+            x.set_xticks(FL, [f'{f:g}' for f in FL])
+            x.xaxis.set_minor_locator(NullLocator())
+            if j == 0:
+                x.set_ylabel('Extra residual [%]')
+            if r == 2:
+                x.set_xlabel('Flux [e$^-$/ms/subap]')
+    fig.legend(*ax[0, 0].get_legend_handles_labels(), loc='outside lower center', ncol=4, fontsize=9)
+    ax[0, 0].set_ylim(0, 1.05 * max(loss.values()))
+    save(fig, 'loss')
+    with open(f'{LS.OUT}/global_3vs4.csv', 'w') as fh:
+        w = csv.writer(fh)
+        w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', *(f'{t}, {n} parameters: loss vs optimum %' for _, t, _ in KIND for n in orders)])
+        for c in cs:
+            w.writerow([*c, *(f'{loss[k, n, c]:.2f}' for k, _, _ in KIND for n in orders)])
+    for kind, _, _ in KIND:
+        for n in orders:
+            x = np.array([loss[kind, n, c] for c in cs])
+            print(f'{kind} {n} parameters: loss mean {x.mean():.2f}, max {x.max():.2f} % at {cs[int(x.argmax())]}; by flux', *(f'{x[[c[2] == f for c in cs]].mean():.1f}' for f in FL), '; 20 m/s by flux', *(f'{x[[c[2] == f and c[0] == 20 for c in cs]].mean():.1f}' for f in FL))
+
+
 if __name__ == '__main__':
     LS.init()
-    dict(fit=fit, plot=plot, spectra=spectra, check=check)[sys.argv[1]](*sys.argv[2:])
+    dict(fit=fit, plot=plot, spectra=spectra, check=check, compare=compare)[sys.argv[1]](*sys.argv[2:])
