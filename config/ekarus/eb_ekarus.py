@@ -55,6 +55,9 @@ from astropy.io import fits
 import ao_spectra as A
 import ao_control as C
 import saeb_figures as S
+from levels import GRID_LEVELS
+from specula.mmlib.utils import seeing_tag
+from specula.mmlib.save_correction_vector import level_tag
 
 ROOT = '/raid1/mmenessini/results/ekarus/eb_ekarus'      # spectra/ and fitting shared; one folder per configuration
 CAL = S.CAL
@@ -113,7 +116,7 @@ def spectra(rm):
 
 
 def tag(rm, s):
-    return f'pyr{rm:.1f}_{N}x{N}_{NMODES}modes_s{s:.1f}'
+    return f'pyr{rm:.1f}_{N}x{N}_{NMODES}modes_s{seeing_tag(s)}'
 
 
 @lru_cache(None)
@@ -148,40 +151,23 @@ def alias_var(rm, s):
 
 
 def og_file(rm, s, c):
-    t = f'pyr{rm:.1f}_{N}x{N}_s{s:.1f}_{NMODES}modes_c{c[0]:.3f}-{c[1]:.3f}_og_pl.fits'
-    for f in (f'{S.OUT}/og350/{t}', f'{CAL}/optgains/{t}'):
-        if os.path.exists(f):
-            return f
-    raise FileNotFoundError(t)
+    return f'{CAL}/optgains/pyr{rm:.1f}_{N}x{N}_s{seeing_tag(s)}_{NMODES}modes_{level_tag(c)}_og_pl.fits'
 
 
 def pcim_file(rm, s, c):
-    t = f'pyr{rm:.1f}_{N}x{N}_s{s:.1f}_{NMODES}modes_c{c[0]:.3f}-{c[1]:.3f}_simpc_pl.fits'
-    for f in (f'{S.OUT}/og350/{t}', f'{CAL}/pcim/{t}'):
-        if os.path.exists(f):
-            return f
-    raise FileNotFoundError(t)
+    return f'{CAL}/pcim/pyr{rm:.1f}_{N}x{N}_s{seeing_tag(s)}_{NMODES}modes_{level_tag(c)}_simpc_pl.fits'
 
 
 def og_calibrated(rm, s, c):
-    """OG of one calibrated level: the optgains file, or diag(R . IM_PC) (the deck's definition) when the file is
-    unphysical. Found 2026-12-17: the 10x10 optgains files are garbage (OG -700..+2500) while their IM_PC give
-    0.08-0.95; for 20x20 file and diag(R . IM_PC) agree in the mean (< 0.5 %), per mode within 14 %; 40x40 identical."""
-    og = fits.getdata(og_file(rm, s, c))[:NMODES].astype(float)
-    if og.min() > 0.02 and og.max() < 1.5:
-        return og
-    R = fits.getdata(f'{CAL}/rec/pyr{rm:.1f}_{N}x{N}_{NMODES}modes.fits', 1).astype(float)
-    P = fits.getdata(pcim_file(rm, s, c)).astype(float)
-    print(f'  OG of pyr{rm:.1f} {N}x{N} {s}" c{c[0]}: optgains file unphysical ({og.min():.1f}..{og.max():.1f}), '
-          f'using diag(R . IM_PC)', flush=True)
-    return np.einsum('ij,ji->i', R, P[:, :NMODES])
+    """OG of one calibrated level: diag(R . IM_PC) saved by main_error_budget.py."""
+    return fits.getdata(og_file(rm, s, c))[:NMODES].astype(float)
 
 
 @lru_cache(None)
 def og_table(rm, s):
     lam = spectra(rm).var('pp')[:NMODES] * (s / S.SEE) ** (5 / 3)        # turbulence: the same for every rMod
-    r2 = np.array([np.sum((1 - S.corr_profile(c, NMODES)) ** 2 * lam) for c in S.LEVELS])
-    og = np.array([og_calibrated(rm, s, c) for c in S.LEVELS], float)
+    r2 = np.array([np.sum((1 - S.corr_profile(c, NMODES)) ** 2 * lam) for c in GRID_LEVELS[N]])
+    og = np.array([og_calibrated(rm, s, c) for c in GRID_LEVELS[N]], float)
     i = np.argsort(r2)
     return r2[i], og[i]
 
@@ -191,11 +177,22 @@ def og_range(rm, s, r2):
     return 'below' if r2 < x[0] else 'above' if r2 > x[-1] else ''
 
 
+_og_warned = set()
+
+
 def og_of(rm, s, r2):
     x, og = og_table(rm, s)
     i = int(np.clip(np.searchsorted(x, r2) - 1, 0, len(x) - 2))
     t = (r2 - x[i]) / (x[i + 1] - x[i])
-    return np.exp((1 - t) * np.log(og[i]) + t * np.log(og[i + 1])), og_range(rm, s, r2)
+    out = np.exp((1 - t) * np.log(og[i]) + t * np.log(og[i + 1]))
+    up = out > og[-1]
+    if r2 > x[-1] and up.any() and (rm, s) not in _og_warned:
+        # beyond the largest calibrated residual the OG should not grow: flag the (unphysical) extrapolation
+        _og_warned.add((rm, s))
+        print(f'  WARNING: pyr{rm:.1f} {N}x{N} {s}": residual {np.sqrt(r2):.0f} nm above the largest calibrated '
+              f'{np.sqrt(x[-1]):.0f} nm, extrapolated OG above the last level on {int(up.sum())} modes '
+              f'(max {out.max():.2f}); warned once per rMod and seeing', flush=True)
+    return out, og_range(rm, s, r2)
 
 
 @lru_cache(None)
@@ -241,7 +238,7 @@ def _key(rm, fs, x):
 
 
 def _file(kind, s):
-    return f'{OUT}/search_{kind}_s{s:.1f}.json'
+    return f'{OUT}/search_{kind}_s{seeing_tag(s)}.json'
 
 
 def _load(kind, s):
@@ -363,7 +360,7 @@ def exact(rm, s, fs, flux, kind, cam, chunk=50):
 
 
 def _best_file(kind, s, x):
-    return f'{OUT}/best_{kind}_s{s:.1f}_flux{x:.3g}.npz'
+    return f'{OUT}/best_{kind}_s{seeing_tag(s)}_flux{x:.3g}.npz'
 
 
 def run_best(kind, s):

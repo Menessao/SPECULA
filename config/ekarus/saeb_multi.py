@@ -23,6 +23,7 @@ import _backend as bk
 import ao_spectra as A
 import ao_control as C
 import saeb_figures as S
+from specula.mmlib.save_correction_vector import correction_profile
 
 OUT, CAL, N10 = S.OUT, S.CAL, 54
 D12 = 1 / 12000.0                       # time step [s]
@@ -66,12 +67,17 @@ def noise10(rm, phi_frame):
     return R2 @ ph / fl + R2.sum(1) * S.RON / fl ** 2
 
 
+# levels of the 10x10 dm350 products (calibrated with the former ramp over the radial orders of all the 443 modes,
+# corrections from 0 to 350 modes), sorted by increasing residual
+LEVELS_DM350 = ((0.995, 0.5), (0.99, 0.4), (0.9, 0.2), (0.8, 0.0))
+
+
 @lru_cache(None)
 def og10_table(rm):
-    x = S.og_table(40)[0]                       # same 350-mode correction profiles as the 40x40 table
-    og = []
-    for c in sorted(S.LEVELS, key=lambda c: -c[0]):   # LEVELS sorted by increasing residual
-        og.append(fits.getdata(f'{CAL}/optgains/pyr{rm:.1f}_10x10_s{S.SEE:.1f}_{N10}modes_dm350_c{c[0]:.3f}-{c[1]:.3f}_og_pl.fits'))
+    lam = S.spectra(40).var('pp')[:S.NM[40]]
+    x = np.array([np.sum((1 - correction_profile(c[0], c[1], 443, 443)[:S.NM[40]]) ** 2 * lam) for c in LEVELS_DM350])
+    og = [fits.getdata(f'{CAL}/optgains/pyr{rm:.1f}_10x10_s{S.SEE:.1f}_{N10}modes_dm350_c{c[0]:.3f}-{c[1]:.3f}_og_pl.fits')
+          for c in LEVELS_DM350]
     return x, np.array(og, float)
 
 

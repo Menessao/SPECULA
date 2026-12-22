@@ -18,6 +18,10 @@ def r0_from_seeing(seeing):
 def seeing_from_r0(r0):
     return 0.98*500e-9/r0*180/np.pi*3600
 
+def seeing_tag(seeing):
+    """Seeing in file names: one decimal when exact (1.0, 1.5), else two (1.25, 1.75)."""
+    return f'{seeing:.1f}' if abs(round(seeing, 1) - seeing) < 1e-9 else f'{seeing:.2f}'
+
 def radial_order(i_mode, xp=np):
     noll = i_mode + 2
     return (xp.ceil(-3.0/2.0+xp.sqrt(1+8*noll)/2.0)).astype(int)

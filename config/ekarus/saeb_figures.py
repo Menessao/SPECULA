@@ -17,6 +17,9 @@ import matplotlib.pyplot as plt
 import _backend as bk
 import ao_spectra as A
 import ao_control as C
+from levels import LEVELS, GRID_LEVELS
+from specula.mmlib.utils import seeing_tag
+from specula.mmlib.save_correction_vector import correction_profile, level_ncorr, level_tag
 
 OUT = '/raid1/mmenessini/results/ekarus/saeb'                         # caches (spectra, controllers, grids)
 DECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'saeb')   # saeb.tex + img/ (img gitignored)
@@ -26,7 +29,6 @@ NM = {40: 350, 20: 220, 10: 54}
 SUB = np.pi / 4 * 40 ** 2 * (1 - 0.32 ** 2)               # 40x40 subapertures: fluxes quoted in phot/ms/subap
 PHI = {'hi': 1e3 * SUB, 'mid': 1e2 * SUB, 'lo': 1e1 * SUB}   # detected photons per ms on the whole detector
 PHIS = SUB * np.logspace(0, 3.5, 8)
-LEVELS = ((0.995, 0.5), (0.99, 0.4), (0.9, 0.2), (0.8, 0.0))
 VIB = [(0, 45.0, 0.01, 20.0 ** 2), (0, 100.0, 0.01, 10.0 ** 2)]   # illustrative: mode, f0, damping, variance [nm^2]
 # MATLAB default colour order
 MB, MO, MY, MP, MG, MC, MR = '#0072BD', '#D95319', '#EDB120', '#7E2F8E', '#77AC30', '#4DBEEE', '#A2142F'
@@ -89,7 +91,7 @@ def spectra(n=40):
 
 
 def tag(n, s=SEE, rm=RMOD):
-    return f'pyr{rm:.1f}_{n}x{n}_{NM[n]}modes_s{s:.1f}'
+    return f'pyr{rm:.1f}_{n}x{n}_{NM[n]}modes_s{seeing_tag(s)}'
 
 
 def inpupil(n, s=SEE, rm=RMOD):
@@ -123,26 +125,20 @@ def alias_var(n, s=SEE):
 
 
 def og_file(n, s, c, kind='og'):
-    t = f'pyr{RMOD:.1f}_{n}x{n}_s{s:.1f}_{NM[n]}modes_c{c[0]:.3f}-{c[1]:.3f}_{kind}_pl.fits'
-    for f in (f'{OUT}/og350/{t}', f"{CAL}/{'optgains' if kind == 'og' else 'pcim'}/{t}"):
-        if os.path.exists(f):
-            return f
-    raise FileNotFoundError(t)
+    return f"{CAL}/{'optgains' if kind == 'og' else 'pcim'}/pyr{RMOD:.1f}_{n}x{n}_s{seeing_tag(s)}_{NM[n]}modes_{level_tag(c)}_{kind}_pl.fits"
 
 
 def corr_profile(c, N, Nm=443):
-    from specula.mmlib.utils import radial_order
-    mo = radial_order(Nm) + 1
-    cc = 1 - np.linspace(1 - c[0], 1 - c[1], mo - 2)
-    return np.hstack([np.repeat(cc[i - 2], i) for i in range(2, mo)])[:N]
+    """correction of the N controlled modes at level c: the vector simulated by main_error_budget.py"""
+    return correction_profile(c[0], c[1], Nm, level_ncorr(c, N))[:N]
 
 
 @lru_cache(None)
 def og_table(n, s=SEE):
     """in-band residual variance [nm^2] and OG of the calibrated profiles, sorted by residual."""
     lam = spectra(n).var('pp') * (s / SEE) ** (5 / 3)
-    r2 = np.array([np.sum((1 - corr_profile(c, NM[n])) ** 2 * lam) for c in LEVELS])
-    og = np.array([fits.getdata(og_file(n, s, c))[:NM[n]] for c in LEVELS], float)
+    r2 = np.array([np.sum((1 - corr_profile(c, NM[n])) ** 2 * lam) for c in GRID_LEVELS[n]])
+    og = np.array([fits.getdata(og_file(n, s, c))[:NM[n]] for c in GRID_LEVELS[n]], float)
     i = np.argsort(r2)
     return r2[i], og[i]
 
@@ -685,7 +681,8 @@ def fig_eb_pop():
     f, ax = fig_mm(*POP['og'])
     for s_, c in zip(see, (MB, MO, MP)):
         for i, l in enumerate(LEVELS):
-            ax.plot(j, fits.getdata(og_file(40, s_, l)), color=c, lw=1, alpha=0.4 + 0.2 * i, label=f'{s_:g}″' if i == 3 else None)
+            ax.plot(j, fits.getdata(og_file(40, s_, l)), color=c, lw=1, alpha=0.3 + 0.7 * i / (len(LEVELS) - 1),
+                    label=f'{s_:g}″' if i == len(LEVELS) - 1 else None)
     ax.set(xlabel='KL mode', ylabel='Optical gain', title='OG = diag(R · IM$_{PC}$)', xlim=(1, NM[40]))
     ax.legend(title='seeing (darker: larger residual)', ncol=3, loc='lower right')
     save(f, 'eb_og')
@@ -700,7 +697,8 @@ def fig_og():
     f, ax = fig_mm(135, 53, 1, 2, width_ratios=(1.6, 1))
     for s, c in zip(see, (TEAL, PLUM, ORANGE)):
         for i, l in enumerate(LEVELS):
-            ax[0].plot(j, G[s, l], color=c, lw=1, alpha=0.4 + 0.2 * i, label=f'{s:g}″' if i == 3 else None)
+            ax[0].plot(j, G[s, l], color=c, lw=1, alpha=0.3 + 0.7 * i / (len(LEVELS) - 1),
+                       label=f'{s:g}″' if i == len(LEVELS) - 1 else None)
     ax[0].set(xlabel='KL mode', ylabel='Optical gain', title='OG = diag(R · IM$_{PC}$)')
     ax[0].legend(title='seeing (darker: larger residual)', ncol=3, loc='lower right')
     im = ax[1].imshow(np.log10(np.abs(M) + 1e-12), cmap='magma', vmin=-4, vmax=0, extent=(1, NM[40], NM[40], 1))
@@ -711,11 +709,9 @@ def fig_og():
     # thumbnail: 5-pixel maxima keep the diagonal and the crosstalk visible at 6 mm
     T = np.log10(np.abs(M)[:350, :350].reshape(70, 5, 70, 5).max((1, 3)))
     plt.imsave(f'{DECK}/img/s09_Picture65.png', np.kron(T, np.ones((5, 5))), cmap='magma', vmin=-2.5, vmax=0)
-    # SVD on 24 curves: 3 seeings x 4 residual levels x 220 / 350 corrected modes (the 220-mode PC IMs give all 350 OGs)
-    G2 = {(s, l, 220): fits.getdata(og_file(40, s, l).replace('_350modes_', '_220modes_').replace(f'{OUT}/og350', f'{CAL}/optgains'))
-          for s in see for l in LEVELS}
-    K = [(s, l, 350) for s in see for l in LEVELS] + list(G2)
-    Y = np.array([G[k[:2]] if k[2] == 350 else G2[k] for k in K], float)
+    # SVD on the 3 seeings x len(LEVELS) residual levels
+    K = [(s, l) for s in see for l in LEVELS]
+    Y = np.array([G[k] for k in K], float)
     mu = Y.mean(0)
     U, s, Vt = np.linalg.svd(Y - mu, full_matrices=False)
     i = (79, 299)                   # KL 80 and 300
@@ -732,7 +728,7 @@ def fig_og():
     f, ax = fig_mm(136, 46, 1, 3)
     nz = len(s) - 1                 # mean removed: rank len(Y) - 1, the last eigenvalue is 0 (round-off)
     ax[0].bar(np.arange(1, nz + 1), s[:nz] ** 2 / s[0] ** 2, color=NAVY, width=0.7)
-    ax[0].set(yscale='log', xticks=(1, 5, 10, 15, 20), xlabel='component k', ylabel='$s_k^2\\,/\\,s_1^2$', title=f'Eigenvalues ({len(Y)} curves)')
+    ax[0].set(yscale='log', xlabel='component k', ylabel='$s_k^2\\,/\\,s_1^2$', title=f'Eigenvalues ({len(Y)} curves)')
     sg = np.sign(Vt[:2].sum(1))
     ax[1].plot(j, mu - mu.mean(), color=MB, lw=1.4, label='$\\overline{\\mathbf{OG}}$')
     for q, c in ((0, MO), (1, MY)):
@@ -742,8 +738,8 @@ def fig_og():
     ax[1].set(xlabel='KL mode', title='Mean and first two components')
     ax[1].set_ylim(top=ax[1].get_ylim()[1] + 0.045)
     ax[1].legend(loc='upper right', ncol=3, columnspacing=0.8, handlelength=1.2)
-    for k, c in ((K.index((1.0, LEVELS[0], 350)), NAVY), (K.index((2.0, LEVELS[3], 220)), ORANGE)):
-        ax[2].plot(j, Y[k], color=c, lw=3, alpha=0.35, label=f'true, {K[k][0]:g}″, N={K[k][2]}')
+    for k, c in ((K.index((1.0, LEVELS[0])), NAVY), (K.index((2.0, LEVELS[-1])), ORANGE)):
+        ax[2].plot(j, Y[k], color=c, lw=3, alpha=0.35, label=f'true, {K[k][0]:g}″, {level_tag(K[k][1])}')
         ax[2].plot(j, loo(k), '--', color=c, lw=1, label='2-point rec.')
         ax[2].plot(j[list(i)], Y[k][list(i)], 'o', color=c, ms=5)
     ax[2].set(xlabel='KL mode', ylabel='Optical gain', title='Two-probe reconstruction')

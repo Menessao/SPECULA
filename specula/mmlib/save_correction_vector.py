@@ -20,14 +20,19 @@ def save_perfect_correction_vector(dir_path:str,Nmodes:int=660,Ncorrmodes:int=50
     return fname
 
 
-def save_correction_vector(dir_path:str, max_corr: float, min_corr: float,  Nmodes: int = 720, Ncorrmodes: int = None):
+def correction_profile(max_corr: float, min_corr: float, Nmodes: int = 720, Ncorrmodes: int = None):
     """
-    Generates a correction vector with logarithmic scaling to maintain 
-    constant power-law slopes in residual turbulence PSDs.
+    Fraction of each mode removed by the partial correction (Nmodes values): the leakage (1 - correction)
+    grows linearly with the radial order, from 1 - max_corr on tip-tilt to 1 - min_corr at the last radial
+    order of the Ncorrmodes corrected modes; modes from Ncorrmodes on are not corrected.
     """
     if Ncorrmodes is None:
         Ncorrmodes = Nmodes
-    max_rad_order = radial_order(Nmodes)+1
+    if not 0.0 <= min_corr <= max_corr <= 1.0:
+        raise ValueError(f'correction levels must satisfy 0 <= min_corr <= max_corr <= 1, got {max_corr}, {min_corr}')
+    if not 2 <= Ncorrmodes <= Nmodes:
+        raise ValueError(f'Ncorrmodes must be in [2, Nmodes={Nmodes}], got {Ncorrmodes}')
+    max_rad_order = radial_order(Ncorrmodes)+1
     max_leak = 1.0 - min_corr
     min_leak = 1.0 - max_corr
     leakage_per_order = np.linspace(min_leak, max_leak, max_rad_order - 2)
@@ -38,9 +43,30 @@ def save_correction_vector(dir_path:str, max_corr: float, min_corr: float,  Nmod
     residuals[:length_to_fill] = tt[:length_to_fill]
     if Ncorrmodes > length_to_fill:
         residuals[length_to_fill:Ncorrmodes] = min_corr
+    return residuals
 
-    os.makedirs(dir_path, exist_ok=True)
-    fname = f'correction_vector_{Ncorrmodes}modes_c{max_corr:1.2f}-{min_corr:1.2f}.fits'
+
+def level_ncorr(level, N: int):
+    """Number of corrected modes of a level (max_corr, min_corr, fraction of the N controlled modes)."""
+    return max(2, int(round(level[2] * N)))
+
+
+def level_tag(level):
+    """File-name tag of a level (max_corr, min_corr, fraction of the controlled modes)."""
+    return f'c{level[0]:.3f}-{level[1]:.3f}-f{level[2]:.2f}'
+
+
+def save_correction_vector(dir_path:str, max_corr: float, min_corr: float,  Nmodes: int = 720, Ncorrmodes: int = None):
+    """
+    Saves the correction vector of correction_profile() (BaseValue file in dir_path/data)
+    and returns its file name.
+    """
+    if Ncorrmodes is None:
+        Ncorrmodes = Nmodes
+    residuals = correction_profile(max_corr, min_corr, Nmodes, Ncorrmodes)
+
+    os.makedirs(os.path.join(dir_path, 'data'), exist_ok=True)
+    fname = f'correction_vector_{Ncorrmodes}modes_c{max_corr:1.3f}-{min_corr:1.3f}.fits'
     filepath = os.path.join(dir_path,'data', fname)
     hdr = fits.Header()
     hdr['VERSION'] = 1
