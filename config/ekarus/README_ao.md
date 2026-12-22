@@ -3,7 +3,7 @@
 ## A study in a few lines
 ```python
 import ao_spectra as A, ao_control as C
-sp = A.ekarus(n_sub=40, rmod=2.0, seeing=1.5, n_block=200)   # nominal spectra, 375 KL modes, 200 x 200 block
+sp = A.ekarus(n_sub=40, rmod=2.0, seeing=1.5, n_block=200)   # nominal spectra, 350 KL modes, 200 x 200 block
 sp.save('spectra.fits')                                      # A.ModalSpectra.load(...) later
 loop = C.Loop(sp, fs=1000, delay=2, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5))
 b = loop.bound('siso')                     # b['rms']: per-mode residual [nm], b['total']: total [nm rms]
@@ -114,7 +114,8 @@ to each mode's own AR variance stops tip/tilt early, where 2 % is a much larger 
 FIR moments use an 8 s folding grid (2^13 at 1 kHz: = 2^15 to 1e-5) and tolerate a coarse block (0.8 Hz: 1.5e-3
 per mode, same picks), so a 375 x 375 block at 0.8 Hz (`n_block=375, dnu_block=0.8`, 9 GB, 43 s, 21 GB GPU peak)
 gives VAR on all the modes.
-ekarus nominal case, VAR(2) on all 375 modes (`controllers/var_selection_ekarus.py`): AR 33.12, full VAR 24.24 nm (full VAR on
+ekarus nominal case, VAR(2) on all 375 modes (`controllers/var_selection_ekarus.py`, with the 375-mode budget used until
+2026-12-22; the script now runs on the 350-mode products): AR 33.12, full VAR 24.24 nm (full VAR on
 the 200 block only: 27.55); own + <= 20 with the 2 % stop (0.059 nm^2): 28.95 nm with 4.4 inputs per mode on
 average (per-mode relative 2 % stop: 29.14 nm with about the same number of inputs); own + 20 without stop:
 26.55 nm. The inputs go to the low orders (modes 1-10: 11.9 on average, tip/tilt at the limit of 20; 301-375: 0.4).

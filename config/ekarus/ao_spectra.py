@@ -490,7 +490,7 @@ def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=
 def ekarus(n_sub=40, rmod=2.0, seeing=None, n_modes=None, n_block=100, root=ROOT, **kw):
     """ekarus defaults: ekarus_main.yml atmosphere (seeing overridable), pyramid geometry as in
     main_error_budget.py (pup_dist = max(14, 1.5 n_sub)), SPECULA pupdata, dm468_160pix KL basis."""
-    n_modes = n_modes or {10: 54, 20: 220, 40: 375}[n_sub]
+    n_modes = n_modes or {10: 54, 20: 220, 40: 350}[n_sub]
     pyr = dict(yml=YML, overrides=dict(pup_diam=float(n_sub), pup_dist=float(max(14, 60 / 40 * n_sub)),
                                        mod_amp=float(rmod)),
                pupdata=os.path.join(root, 'pupils', f'pyr_pupdata_{n_sub}x{n_sub}.fits'))

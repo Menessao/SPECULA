@@ -1,6 +1,6 @@
 """
 VAR with a reduced set of inputs (greedy forward selection on J) vs full VAR and AR, ekarus nominal case
-(rMod 2, 1 kHz, delay 2 frames, 100 e-/pixel/frame), on all the modes of the block (default: the 375 x 375 block at 0.8 Hz,
+(rMod 2, 1 kHz, delay 2 frames, 100 e-/pixel/frame), on all the modes of the block (default: the 350 x 350 block at 0.8 Hz,
 enough for short FIR filters: see README). Each mode uses its own measurements + up to N_OTHER other modes,
 adding inputs while the next one reduces the mode's variance by at least MIN_GAIN x the mean AR variance of the
 modes (one absolute threshold for all the modes).
@@ -10,7 +10,7 @@ modes (one absolute threshold for all the modes).
   table 3: sanity check of the selection for a few modes: chosen inputs (mode number, azimuthal order m of
            the KL map, variance gain in % of the mode's AR variance). Under frozen flow a shifted mode with
            azimuthal order m mostly couples to modes with m +- 1 (spatial derivative).
-Usage: python var_selection_ekarus.py [spectra.fits]
+Usage: python var_selection_ekarus.py [spectra.fits]   (the default spectra are computed and saved if missing)
 """
 import os
 import sys
@@ -21,11 +21,11 @@ import ao_spectra as A
 import ao_control as C
 
 FN = sys.argv[1] if len(sys.argv) > 1 else \
-    '/raid1/mmenessini/results/ekarus/ao_spectra/spectra_pyr2.0_40x40_s1.5_K375_db0.8.fits'
+    '/raid1/mmenessini/results/ekarus/ao_spectra/spectra_pyr2.0_40x40_s1.5_K350_db0.8.fits'
 FLUX, RON, FS, DELAY = 100.0, 0.4 ** 2, 1000.0, 2.0
 P, N_OTHER, MIN_GAIN = 2, 20, 0.02
-RANGES = [(1, 10), (11, 50), (51, 100), (101, 200), (201, 300), (301, 375)]
-SHOW = [0, 1, 2, 4, 9, 19, 49, 99, 199, 249, 299, 374]
+RANGES = [(1, 10), (11, 50), (51, 100), (101, 200), (201, 300), (301, 350)]
+SHOW = [0, 1, 2, 4, 9, 19, 49, 99, 199, 249, 299, 349]
 
 
 def azimuthal_order(modes, mask, m_max=40, n_rings=12):
@@ -41,6 +41,8 @@ def azimuthal_order(modes, mask, m_max=40, n_rings=12):
 
 
 t0 = time.time()
+if not os.path.exists(FN):            # 350 modes = the C.budget products (rec, aliasing, OG)
+    A.ekarus(40, 2.0, 1.5, n_block=350, dnu_block=0.8).save(FN)
 sp = A.ModalSpectra.load(FN)
 K = sp.K
 loop = C.Loop(sp, FS, DELAY, flux=FLUX, ron=RON, **C.budget(40, 2.0, 1.5))

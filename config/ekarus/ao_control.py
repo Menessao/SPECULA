@@ -22,20 +22,23 @@ import torch
 from astropy.io import fits
 from scipy.linalg import expm
 import _backend as bk
+from levels import LEVELS
+from specula.mmlib.utils import seeing_tag
+from specula.mmlib.save_correction_vector import level_tag
 
 ROOT = '/raid1/mmenessini/calibration/ekarus'
 
 
 # ============================================================================ inputs
 
-def budget(n_sub=40, rmod=2.0, seeing=1.5, n_modes=None, root=ROOT, corr=(0.99, 0.4)):
+def budget(n_sub=40, rmod=2.0, seeing=1.5, n_modes=None, root=ROOT, corr=LEVELS[1]):
     """ekarus error-budget products as Loop keyword arguments: rec (modes x signals, nm per signal),
     alias_var (e2e og*a variance, nm^2), og, photon (mean normalised intensity per signal).
-    corr: (max_corr, min_corr) of the partial-correction profile of the optical gains."""
-    n_modes = n_modes or {10: 54, 20: 220, 40: 375}[n_sub]
+    corr: partial-correction level (max_corr, min_corr, f) of the optical gains, one of levels.GRID_LEVELS[n_sub]."""
+    n_modes = n_modes or {10: 54, 20: 220, 40: 350}[n_sub]
     tag = f'pyr{rmod:.1f}_{n_sub}x{n_sub}'
-    st = f'{tag}_{n_modes}modes_s{seeing:.1f}'
-    og_tag = f'{tag}_s{seeing:.1f}_{n_modes}modes_c{corr[0]:.3f}-{corr[1]:.3f}'
+    st = f'{tag}_{n_modes}modes_s{seeing_tag(seeing)}'
+    og_tag = f'{tag}_s{seeing_tag(seeing)}_{n_modes}modes_{level_tag(corr)}'
     g = lambda *p: fits.getdata(os.path.join(root, *p)).astype(np.float64)
     return dict(rec=fits.getdata(os.path.join(root, 'rec', f'{tag}_{n_modes}modes.fits'), 1).astype(np.float64),
                 alias_var=g('aliasing', st + '_aliasing.fits') ** 2, og=g('optgains', og_tag + '_og_pl.fits'),
