@@ -9,7 +9,9 @@ usage (config/ekarus, specula env, AO_DEVICE=cuda:N):
   python family_pca.py refit KIND          # after pca: mean and components of every mode refined at fixed scores, margin mode by mode
   python family_pca.py plot                # curves, components, scores, residuals, csv
   python family_pca.py check               # conditions between the fitted ones
-pca, plot, check: of the curves of 'spikes' (files family_spikes_*); with SMOOTH=1 in the environment of the smooth ones (family_*).
+  python family_pca.py spectra [V SEEING FLUX MODES ...]
+FAMILY in the environment: low (default; modes 1-20 at their own optimum, files family_low_*), spikes (all the modes held to the trend, family_spikes_*),
+smooth (the trend alone, family_*; only for pca, plot, check).
 Needs the files of trend_curves.py and global_law.py. Results: leaky_smooth/family_*
 
 Family: parametrisation of smooth_law.py (IIR2: two real poles, a pair of complex zeros), minimum reached from the law of global_law.py, margin of
@@ -35,7 +37,7 @@ T, D, AR = G.T, G.D, np.arange(350)
 X = np.log(AR + 1)
 LAMS = (1e-3, 1e-4, 1e-5, 0.0)
 RHO = 300.0
-TAG = '' if os.environ.get('SMOOTH') else 'spikes_'
+TAG = dict(smooth='', spikes='spikes_', low='low_')[os.environ.get('FAMILY', 'low')]        # version, see anchor()
 DENSE = [(v, s, f) for v in np.linspace(10, 20, 9) for s in (1.0, 1.5, 2.0) for f in np.geomspace(2, 100, 9)]   # only the margin is imposed here
 SUB = np.r_[0:30:2, 30:100:5, 100:350:20, 349]
 
@@ -81,7 +83,8 @@ def optimise(K, kind, r, W, ms, lam, nc, iters=100, tol=1e-6, ref=None, eta=0.0,
     grp = (nc, M) if lam else (nc * M, 1)                                           # what a step is accepted on
 
     def pull(v, g=None, h=None):
-        return (v, g, h) if ref is None else (v + eta * ((r - ref) ** 2).sum(-1), g + 2 * eta * (r - ref), h + 2 * eta * torch.eye(n, dtype=bk.F64, device=D))
+        e = torch.as_tensor(eta, dtype=bk.F64, device=D).expand(len(r))              # one value, or one for every row
+        return (v, g, h) if ref is None else (v + e * ((r - ref) ** 2).sum(-1), g + 2 * e[:, None] * (r - ref), h + 2 * e[:, None, None] * torch.eye(n, dtype=bk.F64, device=D))
 
     dx, sg = T(np.diff(X))[:, None], T(np.array(SIGN[kind], float))
 
@@ -185,27 +188,32 @@ def conditions(kind, eta='0.01', rounds=3):
         np.savez(f'{LS.OUT}/family_{kind}_trend.npz', r=bk.n(r).reshape(36, 350, -1))
 
 
-ANCHOR = dict(leaky=1.0, iir2=1.0)                                              # weaker: modes above ~ 75 leave the trend for the other solution at high flux
 
 
-def spikes(kind, eta=None):
-    """no coupling of the modes: each one moves alone from the smooth family, + ETA (r - smooth family)^2, which only holds the directions that do not
-    change the residual. Printed: part of the differences from the 10 neighbours that follows a quadratic trend over the conditions."""
+def anchor():
+    """pull of every mode to the smooth trend. 1: modes above ~ 75 stay on the trend (weaker: at high flux they leave it for the other solution);
+    'low': 0.01 up to mode 20, only the directions that do not change the residual are held, then growing up to 1 at mode 40."""
+    return np.ones(350) if TAG == 'spikes_' else 10 ** np.interp(X, np.log([20, 40]), [-2, 0])
+
+
+
+def spikes(kind):
+    """no coupling of the modes: each one moves alone from the smooth family, + anchor() (r - smooth family)^2. Printed: part of the differences from the 10 neighbours that follows a quadratic trend over the conditions."""
     cs, K, J0, W = setup(kind)
     fam = np.load(f'{LS.OUT}/family_{kind}_trend.npz')['r']
     r0, F, k = T(fam.reshape(36 * 350, -1)), G.phi(cs, 'quad'), np.r_[np.ones(5), 0, np.ones(5)] / 10
-    r, it = optimise(K, kind, r0, W, G.GM[kind] / (G.GM[kind] - 1) * 0.99, 0, 36, 30, 1e-6, ref=r0, eta=float(eta or ANCHOR[kind]))
+    r, it = optimise(K, kind, r0, W, G.GM[kind] / (G.GM[kind] - 1) * 0.99, 0, 36, 30, 1e-6, ref=r0, eta=T(np.tile(anchor(), 36)))
     report(kind, K, J0, r, cs, 'spikes')
     r = bk.n(r).reshape(fam.shape)
     d = r - fam
     h = d[:, 5:-5] - np.apply_along_axis(lambda y: np.convolve(y, k, 'valid'), 1, d)
     t = np.einsum('ce,emq->cmq', F @ np.linalg.pinv(F), h)
     print(f'; {it} iterations\n  spikes that follow the conditions:', *(f'{x:.2f}' for x in (t ** 2).sum((0, 1)) / (h ** 2).sum((0, 1))))
-    np.savez(f'{LS.OUT}/family_spikes_{kind}.npz', r=r)
+    np.savez(f'{LS.OUT}/family_{TAG}{kind}.npz', r=r)
 
 
 def source(kind):
-    return np.load(f'{LS.OUT}/family_spikes_{kind}.npz' if TAG else f'{LS.OUT}/family_{kind}_trend.npz')['r']
+    return np.load(f'{LS.OUT}/family_{TAG}{kind}.npz' if TAG else f'{LS.OUT}/family_{kind}_trend.npz')['r']
 
 
 NK = (1, 2, 3, 4, 5, 6)                                                         # components tried
@@ -290,9 +298,9 @@ def over(K, kind, mean, P, th, feats, lim):
 MARG = [c for c in DENSE if c[1] != 1.5]                                        # margin of refine
 
 
-def refine(K, kind, W, mean, P, th, feats, ms, iters=40, eta=1e-2):
+def refine(K, kind, W, mean, P, th, feats, ms, iters=40, eta=None):
     """scores F th kept, mean and components of every mode refined alone: least residual of the 36 conditions with the margin on MARG, so a mode at its
-    margin does not hold the others back. eta: weak pull to the start (directions that do not change the residual). -> mean, components, modes unstable
+    margin does not hold the others back. eta: pull of every mode to the start (directions that do not change the residual). -> mean, components, modes unstable
     at the start (they take the curves of the smooth family, fitted on the same scores)."""
     cs, k, n = G.conds(), len(P), mean.shape[1]
     Z0 = np.c_[np.ones(36), G.phi(cs, feats) @ th]
@@ -309,17 +317,17 @@ def refine(K, kind, W, mean, P, th, feats, ms, iters=40, eta=1e-2):
             setattr(K2, q, torch.cat([x, x.new_zeros((len(MARG) * M,) + x.shape[1:])]))
         Wm = torch.cat([W[:, ms_].reshape(-1), W.new_zeros(len(MARG) * M)])
         full = lambda X: torch.einsum('cj,mjq->cmq', Z, X).reshape(nc * M, n)
-        x = T(X0[ms_])
+        x, et = T(X0[ms_]), T(np.tile(eta[ms_], nc))
         ref = full(x)
 
         def ev(X, grad=True):
             r = full(X)
             o = rows(K2, kind, r, Wm, ms, grad)
-            v = (o[0] + eta * ((r - ref) ** 2).sum(-1)).reshape(nc, M).sum(0)
+            v = (o[0] + et * ((r - ref) ** 2).sum(-1)).reshape(nc, M).sum(0)
             if not grad:
                 return v
-            g = (o[1] + 2 * eta * (r - ref)).reshape(nc, M, n)
-            h = (o[2] + 2 * eta * torch.eye(n, dtype=bk.F64, device=D)).reshape(nc, M, n, n)
+            g = (o[1] + 2 * et[:, None] * (r - ref)).reshape(nc, M, n)
+            h = (o[2] + 2 * et[:, None, None] * torch.eye(n, dtype=bk.F64, device=D)).reshape(nc, M, n, n)
             return v, torch.einsum('cj,cmq->mjq', Z, g).reshape(M, -1), torch.einsum('cj,ci,cmqt->mjqit', Z, Z, h).reshape(M, (k + 1) * n, -1)
 
         u = ~torch.isfinite(ev(x, False))
@@ -406,7 +414,7 @@ def refit(kind):
     (f, k), n = PICK[kind], f'{LS.OUT}/family_{TAG}pca_{kind}.npz'
     d, F, lim = dict(np.load(n)), G.phi(cs, PICK[kind][0]), G.GM[kind] / (G.GM[kind] - 1)
     th = d[f'{f}|{k}|None|th'] if kind == 'leaky' else np.linalg.lstsq(F, d['scores'][:, :k], rcond=None)[0]
-    m, P, bad = refine(K, kind, W, d['mean'], d['P'][:k], th, f, lim * 0.985, eta=ANCHOR[kind])
+    m, P, bad = refine(K, kind, W, d['mean'], d['P'][:k], th, f, lim * 0.985, eta=anchor())
     r = m + np.einsum('cj,jk,kmq->cmq', F, th, P)
     report(kind, K, J0, T(r.reshape(-1, r.shape[2])), cs, f'{f}, {k} components, refined')
     print('; modes unstable at the start', bad, ', above the margin', over(K, kind, m, P, th, f, lim * 1.01) + 1)
@@ -418,7 +426,7 @@ def plot_components(kind, save, logx):
     import matplotlib.pyplot as plt
     F, S, m, lab = G.phi(G.conds(), PICK[kind][0]), LS.S, AR + 1, G.LABEL[kind]
     L, k = {}, PICK[kind][1]
-    for t in ('', 'spikes_') if TAG else ('',):
+    for t in ('', TAG) if TAG else ('',):
         mean, P, th = final(kind, t)
         L[t] = [values(kind, mean)] + list(P * (F @ th).std(0)[:, None, None])
     if TAG:                                                                     # same sign as the smooth ones
@@ -565,6 +573,17 @@ def plot():
             print(f'{kind} {l}: loss mean {x.mean():.2f}, max {x.max():.2f} % at {cs[int(x.argmax())]}; by flux', *(f'{x[[c[2] == f for c in cs]].mean():.1f}' for f in FL), '; examples', *(f'{Rm[kind, k, c]:.1f}' for c in TC.EXAMPLES))
 
 
+def spectra(v=20.0, s=1.5, f=50.0, *ms):
+    """optimum of the mode, polynomial law and PCA of both controllers, at the OG of the IIR2 optimum."""
+    c, q, ct = (float(v), float(s), float(f)), np.load(TC.name(float(v), float(s), float(f))), {}
+    for k, t, _ in G.KIND:
+        o, (bl, al, _), (b, a) = dict(leaky=('#9AA0A6', '#000000'), iir2=('#8DBBEA', '#1F5FB4'))[k], G.ctrl(k, [c]), ba(k, curves(k, [c]))
+        ct[f'{t}, optimum'] = o[0], '-', q[k + '|b_opt'], q[k + '|a_opt']
+        ct[f'{t}, polynomial'] = o[1], '--', bl[0], al[0]
+        ct[f'{t}, PCA'] = o[1], '-', b[0], a[0]
+    LS.spectra(*c, modes=tuple(int(float(x)) for x in ms) or (5, 20, 100, 300), og=q['iir2|og'], name=f'family_{TAG}spectra', ctrls=ct)
+
+
 def check():
     cell = {v: G.Q.Cell(LS.RM, LS.FS, v / LS.V0) for v in (12.5, 15.0, 17.5)}
     L = cell[15.0].loop(1.5, 50.0, np.load(TC.name(15.0, 1.5, 50.0))['iir2|og'])
@@ -586,4 +605,4 @@ def check():
 
 if __name__ == '__main__':
     LS.init()
-    dict(modes=modes, conditions=conditions, spikes=spikes, pca=pca, refit=refit, plot=plot, check=check)[sys.argv[1]](*sys.argv[2:])
+    dict(modes=modes, conditions=conditions, spikes=spikes, pca=pca, refit=refit, plot=plot, spectra=spectra, check=check)[sys.argv[1]](*sys.argv[2:])
