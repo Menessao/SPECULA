@@ -12,6 +12,9 @@ usage (config/ekarus, specula env, AO_DEVICE=cuda:N):
   python family_pca.py spectra [V SEEING FLUX MODES ...]
 FAMILY in the environment: low (default; modes 1-20 at their own optimum, files family_low_*), spikes (all the modes held to the trend, family_spikes_*),
 smooth (the trend alone, family_*; only for pca, plot, check).
+MARGIN=none in the environment: closed-loop stability only, no limit on |RTF| (files family_stab_*; the polynomial law is then global_law.py's
+MARGIN=none one). Order: conditions, spikes, pca short, refit for each KIND; FAMILY=smooth pca short (for the component figure); plot, check, spectra.
+See CONTROLLER_LAWS.md.
 Needs the files of trend_curves.py and global_law.py. Results: leaky_smooth/family_*
 
 Family: parametrisation of smooth_law.py (IIR2: two real poles, a pair of complex zeros), minimum reached from the law of global_law.py, margin of
@@ -61,7 +64,9 @@ def rows(K, kind, r, W, ms, grad=True):
         c = K._poly(b) / K._poly(a)
         F = 1 / (1 + c * K.Pd)
         J = K.cost_F(c * F)
-        v = W * J + RHO * (torch.log(F.abs() / ms).clamp(min=0) ** 2).sum(-1) + 1e-6 * (r ** 2).sum(-1)
+        v = W * J + 1e-6 * (r ** 2).sum(-1)
+        if np.isfinite(ms):                                                         # MARGIN=none: stability only
+            v = v + RHO * (torch.log(F.abs() / ms).clamp(min=0) ** 2).sum(-1)
         ok = K._cl_stable(b.detach(), a.detach()) & torch.isfinite(v.detach())
         val = torch.where(ok, v.detach(), torch.inf)
         if not grad:
@@ -136,8 +141,14 @@ def optimise(K, kind, r, W, ms, lam, nc, iters=100, tol=1e-6, ref=None, eta=0.0,
     return r, it + 1
 
 
+def law_r(kind):
+    """logit curves (condition, mode, quantity) of the default polynomial law of global_law.py."""
+    n, k = G.CHOICE[kind]
+    return G.law(kind, np.load(G.fname(kind))[f'{n}|{k}|th'], k, G.conds())
+
+
 def fname(kind):
-    return f'{LS.OUT}/family_{kind}.npz'
+    return f'{LS.OUT}/family{G.SUF}_{kind}.npz'
 
 
 def setup(kind):
@@ -161,7 +172,7 @@ def report(kind, K, J0, r, cs, tag):
 def modes(kind):
     cs, K, J0, W = setup(kind)
     n, k = G.CHOICE[kind]
-    ms = G.GM[kind] / (G.GM[kind] - 1) * 0.99
+    ms = G.lim(kind) * 0.99
     r = T(G.law(kind, np.load(G.fname(kind))[f'{n}|{k}|th'], k, cs).reshape(36 * 350, -1))
     out = dict(law=bk.n(r).reshape(36, 350, -1), loss_law=report(kind, K, J0, r, cs, 'law'))
     print()
@@ -175,8 +186,8 @@ def modes(kind):
 
 def conditions(kind, eta='0.01', rounds=3):
     cs, K, J0, W = setup(kind)
-    eta, ms = float(eta), G.GM[kind] / (G.GM[kind] - 1) * 0.99
-    r = ref = T(np.load(fname(kind))['law'].reshape(36 * 350, -1))
+    eta, ms = float(eta), G.lim(kind) * 0.99
+    r = ref = T(law_r(kind).reshape(36 * 350, -1))
     F = G.phi(cs, 'quad')
     H = T(F @ np.linalg.pinv(F))
     for i in range(rounds):
@@ -185,7 +196,7 @@ def conditions(kind, eta='0.01', rounds=3):
         ref = (H @ r.reshape(36, -1)).reshape(r.shape)
         report(kind, K, J0, r, cs, f'eta {eta:g} round {i + 1}')
         print(f'; distance from the trend of the conditions (logit) {float((r - ref).std()):.3f}; {it} iterations, {time.time() - t0:.0f} s', flush=True)
-        np.savez(f'{LS.OUT}/family_{kind}_trend.npz', r=bk.n(r).reshape(36, 350, -1))
+        np.savez(f'{LS.OUT}/family{G.SUF}_{kind}_trend.npz', r=bk.n(r).reshape(36, 350, -1))
 
 
 
@@ -200,20 +211,20 @@ def anchor():
 def spikes(kind):
     """no coupling of the modes: each one moves alone from the smooth family, + anchor() (r - smooth family)^2. Printed: part of the differences from the 10 neighbours that follows a quadratic trend over the conditions."""
     cs, K, J0, W = setup(kind)
-    fam = np.load(f'{LS.OUT}/family_{kind}_trend.npz')['r']
+    fam = np.load(f'{LS.OUT}/family{G.SUF}_{kind}_trend.npz')['r']
     r0, F, k = T(fam.reshape(36 * 350, -1)), G.phi(cs, 'quad'), np.r_[np.ones(5), 0, np.ones(5)] / 10
-    r, it = optimise(K, kind, r0, W, G.GM[kind] / (G.GM[kind] - 1) * 0.99, 0, 36, 30, 1e-6, ref=r0, eta=T(np.tile(anchor(), 36)))
+    r, it = optimise(K, kind, r0, W, G.lim(kind) * 0.99, 0, 36, 30, 1e-6, ref=r0, eta=T(np.tile(anchor(), 36)))
     report(kind, K, J0, r, cs, 'spikes')
     r = bk.n(r).reshape(fam.shape)
     d = r - fam
     h = d[:, 5:-5] - np.apply_along_axis(lambda y: np.convolve(y, k, 'valid'), 1, d)
     t = np.einsum('ce,emq->cmq', F @ np.linalg.pinv(F), h)
     print(f'; {it} iterations\n  spikes that follow the conditions:', *(f'{x:.2f}' for x in (t ** 2).sum((0, 1)) / (h ** 2).sum((0, 1))))
-    np.savez(f'{LS.OUT}/family_{TAG}{kind}.npz', r=r)
+    np.savez(f'{LS.OUT}/family{G.SUF}_{TAG}{kind}.npz', r=r)
 
 
 def source(kind):
-    return np.load(f'{LS.OUT}/family_{TAG}{kind}.npz' if TAG else f'{LS.OUT}/family_{kind}_trend.npz')['r']
+    return np.load(f'{LS.OUT}/family{G.SUF}_{TAG}{kind}.npz' if TAG else f'{LS.OUT}/family{G.SUF}_{kind}_trend.npz')['r']
 
 
 NK = (1, 2, 3, 4, 5, 6)                                                         # components tried
@@ -306,7 +317,7 @@ def refine(K, kind, W, mean, P, th, feats, ms, iters=40, eta=None):
     Z0 = np.c_[np.ones(36), G.phi(cs, feats) @ th]
     Z, nc = T(np.r_[Z0, np.c_[np.ones(len(MARG)), G.phi(MARG, feats) @ th]]), 36 + len(MARG)
     X0 = np.concatenate([mean[None], P]).transpose(1, 0, 2)                      # mode, 1 + component, quantity
-    Xs = np.einsum('jc,cmq->mjq', np.linalg.pinv(Z0), np.load(f'{LS.OUT}/family_{kind}_trend.npz')['r'])
+    Xs = np.einsum('jc,cmq->mjq', np.linalg.pinv(Z0), np.load(f'{LS.OUT}/family{G.SUF}_{kind}_trend.npz')['r'])
     W, out, bad = W.reshape(36, 350), X0.copy(), []
     for ms_ in np.array_split(np.arange(350), 5):
         M, i = len(ms_), torch.as_tensor(np.add.outer(np.arange(36) * 350, ms_).ravel(), device=D)
@@ -354,9 +365,9 @@ def refine(K, kind, W, mean, P, th, feats, ms, iters=40, eta=None):
 
 def pca(kind, short=None):
     cs, K, J0, W = setup(kind)
-    d = dict(np.load(fname(kind)))
+    d = dict(law=law_r(kind))
     d['trend'] = source(kind)
-    ms, out = G.GM[kind] / (G.GM[kind] - 1) * 0.985, {}
+    ms, out = G.lim(kind) * 0.985, {}
     sh = lambda r: T(r.reshape(-1, r.shape[2]))
     for lam in ('trend',):
         mean, P, sc, s = components(kind, K, W, d[lam])
@@ -382,7 +393,7 @@ def pca(kind, short=None):
                     continue
                 sub = SUB
                 for _ in range(5):                                              # margin of the modes that are not in SUB
-                    new = np.setdiff1d(over(K, kind, m1, P1, th, feats, G.GM[kind] / (G.GM[kind] - 1) * 1.01), sub)
+                    new = np.setdiff1d(over(K, kind, m1, P1, th, feats, G.lim(kind) * 1.01), sub)
                     if not len(new):
                         break
                     sub = np.union1d(sub, new)
@@ -390,7 +401,7 @@ def pca(kind, short=None):
                 r = m1 + np.einsum('cj,jk,kmq->cmq', F, th, P1)
                 out[f'{feats}|{k}|{order}|th'], out[f'{feats}|{k}|{order}|loss'] = th, report(kind, K, J0, sh(r), cs, f'{feats}, {k} components' + (f' of order {order}' if order else '') + ', fitted scores')
                 print(f'; margin on {len(sub)} modes, {len(new)} left above; {time.time() - t0:.0f} s', flush=True)
-                np.savez(f'{LS.OUT}/family_{TAG}pca_{kind}.npz', **out)
+                np.savez(f'{LS.OUT}/family{G.SUF}_{TAG}pca_{kind}.npz', **out)
 
 
 PICK = dict(leaky=('quad_f', 2), iir2=('quad', 5))                              # terms of the scores, components of the figures
@@ -398,7 +409,7 @@ PICK = dict(leaky=('quad_f', 2), iir2=('quad', 5))                              
 
 def final(kind, tag=None):
     """mean (mode, quantity), components (component, mode, quantity), coefficients of the scores (feature, component) of the law in use."""
-    d, (f, k) = np.load(f'{LS.OUT}/family_{TAG if tag is None else tag}pca_{kind}.npz'), PICK[kind]
+    d, (f, k) = np.load(f'{LS.OUT}/family{G.SUF}_{TAG if tag is None else tag}pca_{kind}.npz'), PICK[kind]
     return (d['mean_r'], d['P_r'], d['th_r']) if 'mean_r' in d else (d['mean'], d['P'][:k], d[f'{f}|{k}|None|th'])
 
 
@@ -411,8 +422,8 @@ def curves(kind, cs):
 def refit(kind):
     """after pca: refine() of the version in PICK. Scores: leaky, those already fitted with the margin; IIR2, plain fit of the PCA scores."""
     cs, K, J0, W = setup(kind)
-    (f, k), n = PICK[kind], f'{LS.OUT}/family_{TAG}pca_{kind}.npz'
-    d, F, lim = dict(np.load(n)), G.phi(cs, PICK[kind][0]), G.GM[kind] / (G.GM[kind] - 1)
+    (f, k), n = PICK[kind], f'{LS.OUT}/family{G.SUF}_{TAG}pca_{kind}.npz'
+    d, F, lim = dict(np.load(n)), G.phi(cs, PICK[kind][0]), G.lim(kind)
     th = d[f'{f}|{k}|None|th'] if kind == 'leaky' else np.linalg.lstsq(F, d['scores'][:, :k], rcond=None)[0]
     m, P, bad = refine(K, kind, W, d['mean'], d['P'][:k], th, f, lim * 0.985, eta=anchor())
     r = m + np.einsum('cj,jk,kmq->cmq', F, th, P)
@@ -431,7 +442,7 @@ def plot_components(kind, save, logx):
         L[t] = [values(kind, mean)] + list(P * (F @ th).std(0)[:, None, None])
     if TAG:                                                                     # same sign as the smooth ones
         L[TAG][1:] = [p * np.sign((p * q).sum()) for p, q in zip(L[TAG][1:], L[''][1:])]
-    s = np.load(f'{LS.OUT}/family_{TAG}pca_{kind}.npz')['s'] ** 2
+    s = np.load(f'{LS.OUT}/family{G.SUF}_{TAG}pca_{kind}.npz')['s'] ** 2
     fig, ax = S.fig_mm(70 + 45 * k, 45 + 36 * len(lab), len(lab), k + 1, sharex=True)
     for q, t in enumerate(lab):
         for j in range(k + 1):
@@ -478,7 +489,7 @@ def plot():
 
     def save(fig, n):
         for e in ('png', 'pdf'):
-            fig.savefig(f'{LS.OUT}/family_{TAG}{n}.{e}')
+            fig.savefig(f'{LS.OUT}/family{G.SUF}_{TAG}{n}.{e}')
         plt.close(fig)
 
     def logx(x, yl=None):
@@ -520,7 +531,7 @@ def plot():
         fig.suptitle('Seeing 1.5″', fontsize=10.5)
         save(fig, f'{kind}_coeffs')
 
-        d, fl, nk = np.load(f'{LS.OUT}/family_{TAG}pca_{kind}.npz'), np.geomspace(2, 100, 40), PICK[kind][1]
+        d, fl, nk = np.load(f'{LS.OUT}/family{G.SUF}_{TAG}pca_{kind}.npz'), np.geomspace(2, 100, 40), PICK[kind][1]
         q = final(kind)[2]
         plot_components(kind, save, logx)
         fig, ax = S.fig_mm(230, 40 + 50 * len(LS.SEE), len(LS.SEE), nk, sharex=True, sharey='col')
@@ -561,7 +572,7 @@ def plot():
     fig.legend(*ax[0, 0].get_legend_handles_labels(), loc='outside lower center', ncol=3, fontsize=9)
     save(fig, 'residual')
     save(TC.per_mode({c: {l: (ls, Jm['leaky', k, c], Jm['iir2', k, c]) for k, ls, l in ST if k != 'mode'} for c in TC.EXAMPLES}, R), 'residual_per_mode')
-    with open(f'{LS.OUT}/family_{TAG}summary.csv', 'w') as fh:
+    with open(f'{LS.OUT}/family{G.SUF}_{TAG}summary.csv', 'w') as fh:
         w = csv.writer(fh)
         w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', 'controller', 'wiener [nm]', 'free optimum [nm]', *(f'{l} [nm]' for _, _, l in ST)])
         for c in cs:
@@ -593,7 +604,7 @@ def check():
         p = np.array([bk.n(SL.peak(L, T(x), T(y))) for x, y in zip(b, a)])
         st = all(bool(L._cl_stable(T(x), T(y)).all()) for x, y in zip(b, a))
         i, j = np.unravel_index(p.argmax(), p.shape)
-        lim = G.GM[kind] / (G.GM[kind] - 1)
+        lim = G.lim(kind)
         print(f'{kind}: {len(dense)} conditions, all stable {st}, largest peak {p.max():.2f} (limit {lim:.2f}) at {np.round(dense[i], 1)} mode {j + 1}; conditions above the limit by > 2 %: {(p.max(1) > 1.02 * lim).sum()}')
     for c in ((12.5, 1.25, 4.5), (17.5, 1.75, 4.5), (12.5, 1.75, 22.0), (17.5, 1.25, 22.0), (12.5, 1.25, 70.0), (17.5, 1.75, 70.0)):
         W, o = G.Q.wiener(cell[c[0]], c[1], c[2]), []

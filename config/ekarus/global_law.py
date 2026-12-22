@@ -11,6 +11,7 @@ usage (config/ekarus, specula env, AO_DEVICE=cuda:N):
   python global_law.py check [ORDER]       # conditions between the grid points
   python global_law.py compare             # 3 against 4 parameters along the modes
 MARGIN=none in the environment: closed-loop stability only (files global_stab_*).
+See CONTROLLER_LAWS.md for the whole chain and the current results.
 Needs the files of trend_curves.py and smooth_law.py. Results: leaky_smooth/global_*
 """
 import os
