@@ -1,6 +1,6 @@
 """
 VAR with a reduced set of inputs (greedy forward selection on J) vs full VAR and AR, ekarus nominal case
-(same loop as example_ekarus.py), on all the modes of the block (default: the 375 x 375 block at 0.8 Hz,
+(rMod 2, 1 kHz, delay 2 frames, 100 e-/pixel/frame), on all the modes of the block (default: the 375 x 375 block at 0.8 Hz,
 enough for short FIR filters: see README). Each mode uses its own measurements + up to N_OTHER other modes,
 adding inputs while the next one reduces the mode's variance by at least MIN_GAIN x the mean AR variance of the
 modes (one absolute threshold for all the modes).
@@ -12,8 +12,10 @@ modes (one absolute threshold for all the modes).
            azimuthal order m mostly couples to modes with m +- 1 (spatial derivative).
 Usage: python var_selection_ekarus.py [spectra.fits]
 """
+import os
 import sys
 import time
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import ao_spectra as A
 import ao_control as C
@@ -79,7 +81,7 @@ for a, b in RANGES:
           f'{C.rms(ar.J[s]):6.2f} {C.rms(red.J[s]):7.2f} {C.rms(full.J[s]):6.2f} {cap(red.J, s):8.0%} '
           f'{np.mean(picks[ok] < jj[ok]):6.0%} {np.mean(picks[ok] > jj[ok]):6.0%} {np.mean(picks[ok] >= 200):8.0%}')
 
-print(f'\nselection sanity check: mode(m) gain in % of the AR variance, greedy order (first 8 shown)')
+print('\nselection sanity check: mode(m) gain in % of the AR variance, greedy order (first 8 shown)')
 print(f'{"mode":>5s} {"m":>3s} {"n":>3s} {"AR":>6s} {"red.":>6s} {"full":>6s}  picks')
 for j in SHOW:
     picks = '  '.join(f'{i + 1}(m={m_az[i]}) {100 * gi / ar.J[j]:.1f}%'

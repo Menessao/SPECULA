@@ -19,9 +19,7 @@ res = C.sweep(sp, kinds=('leaky', 'iir2'), loop_kw=dict(fs=1000, **C.budget(40, 
 ```
 Residuals are reported in nm rms: `rms` per mode and `total` (square root of the sum of the per-mode
 variances). The per-mode variances `J` [nm^2] are kept because they add up over modes.
-`example_ekarus.py` runs the full example (spectra, three bounds, leaky / IIR2 / IIR3 / AR / VAR on all modes, a
-robustness case, per-mode table in nm, run times, memory). `turbulence_spectra.ipynb` is the validation and plotting
-front-end.
+`turbulence_spectra.ipynb` is the validation and plotting front-end.
 
 ## Files
 | File | Content |
@@ -30,7 +28,7 @@ front-end.
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
 | `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute`, `ekarus` |
 | `alias_nonlinear.py`, `aliasing_spectra.ipynb` | E2E reference of the aliasing spectra (frozen flow through the nonlinear pyramid); derivation and validation of the analytic ones |
-| `var_selection_ekarus.py`, `plot_ekarus.py` | reduced-input VAR vs full VAR with the selection check; plots of `example_ekarus.py` |
+| `controllers/` | controller optimisation: coefficient laws, sensitivity and model-error studies, reduced-input VAR (`controllers/CONTROLLER_LAWS.md`) |
 | `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms`, `budget` |
 | `wiener_bound.py`, `sd_model.py`, `README_sensitivity.md` | references (unchanged) |
 | `tests/` | validation: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
@@ -116,7 +114,7 @@ to each mode's own AR variance stops tip/tilt early, where 2 % is a much larger 
 FIR moments use an 8 s folding grid (2^13 at 1 kHz: = 2^15 to 1e-5) and tolerate a coarse block (0.8 Hz: 1.5e-3
 per mode, same picks), so a 375 x 375 block at 0.8 Hz (`n_block=375, dnu_block=0.8`, 9 GB, 43 s, 21 GB GPU peak)
 gives VAR on all the modes.
-ekarus nominal case, VAR(2) on all 375 modes (`var_selection_ekarus.py`): AR 33.12, full VAR 24.24 nm (full VAR on
+ekarus nominal case, VAR(2) on all 375 modes (`controllers/var_selection_ekarus.py`): AR 33.12, full VAR 24.24 nm (full VAR on
 the 200 block only: 27.55); own + <= 20 with the 2 % stop (0.059 nm^2): 28.95 nm with 4.4 inputs per mode on
 average (per-mode relative 2 % stop: 29.14 nm with about the same number of inputs); own + 20 without stop:
 26.55 nm. The inputs go to the low orders (modes 1-10: 11.9 on average, tip/tilt at the limit of 20; 301-375: 0.4).

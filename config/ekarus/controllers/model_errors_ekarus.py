@@ -2,7 +2,7 @@
 Sensitivity of the nominal leaky / IIR2 controllers to errors of the turbulence model (companion of sensitivity_ekarus.py:
 same nominal designs, OG tracked, frozen controllers vs re-optimised ones vs the Wiener bound of the true model).
 
-usage (config/ekarus, specula env, AO_DEVICE=cuda:N):
+usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python model_errors_ekarus.py library RMOD   # single-layer spectra, 10 m/s, for all the wind directions needed
   python model_errors_ekarus.py run FLUX       # all the cases of one flux (10 or 1000)
   python model_errors_ekarus.py outer FLUX     # outer scale, low orders only
@@ -24,6 +24,7 @@ import os
 import sys
 import json
 import time
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import torch
 import _backend as bk
@@ -153,7 +154,6 @@ def run(flux):
     k = np.array([0, 4, 20, 60, 150, 349])
     print('mixture / direct nominal variance, pp:', (sp0.var('pp')[k] / ref.var('pp')[k]).round(4), 'aa:',
           (sp0.var('aa')[k] / ref.var('aa')[k]).round(4))
-    base = None
     for case, vals in [('nominal', (0,)), *CASES.items()]:
         for val in vals:
             q = f'{case}|{val:g}'

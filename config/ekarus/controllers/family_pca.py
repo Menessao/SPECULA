@@ -1,0 +1,447 @@
+"""
+Leaky integrator and IIR2 optimised mode by mode inside one family of solutions, then compressed with a PCA over the conditions (see CONTROLLER_LAWS.md).
+
+usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N), after controller_laws.py run and fit:
+  python family_pca.py trend KIND          # leaky | iir2: one smooth trend over modes and conditions, never turning back (the family)
+  python family_pca.py spikes KIND         # every mode at its own optimum next to the trend: free up to mode 20, held to it above mode 40
+  python family_pca.py pca KIND            # components over the conditions, polynomial fit of their scores, mean and components refined mode by mode
+  python family_pca.py plot                # curves, components, scores, residuals, csv
+  python family_pca.py check               # stability and margin on 819 conditions, residual between the grid points
+  python family_pca.py spectra [V SEEING FLUX]   # optimum, polynomial law and PCA, one figure per controller
+MARGIN=none in the environment: closed-loop stability only (files family_stab_*, with the MARGIN=none polynomial law). Results: controller_laws/family*
+
+Family: logits r of the law parametrisation (controller_laws.py), started from the polynomial law. trend: mean over the modes of the relative variance
++ LAM * integral of (d2 r / dx2)^2 dx (x = ln mode: any straight trend in ln(mode) is free) + MONO * integral of the slope against SIGN (leak, poles and real
+part of the zeros only fall with the mode: without it the curves pass from one solution to the other near mode 100 at 15-20 m/s and high flux)
++ ETA (r - quadratic fit over the conditions)^2, 3 rounds. spikes: no coupling of the modes, pull anchor() to the trend.
+PCA in the metric of the residual (Hessian of each mode); scores = polynomial of the features PICK (FEATS); leaky: score coefficients refined with
+the margin at MDENSE; then mean and components of every mode refined alone at fixed scores (margin on MARG).
+"""
+import sys
+import csv
+import time
+import numpy as np
+import torch
+import controller_laws as O                                                     # first: path of the modules of config/ekarus
+import _backend as bk
+T, D, AR = O.T, O.D, O.AR
+
+X = np.log(AR + 1)
+RHO = 300.0
+LAM = dict(leaky=1e-2, iir2=1e-3)                                                # coupling of the modes in trend
+MONO, ETA = 1.0, 0.01                                                           # weight of the reversed slope; pull to the trend of the conditions
+SIGN = dict(leaky=(0, 1), iir2=(0, 1, 1, -1, 0))                                 # 1: the logit may only grow with the mode, -1: only fall, 0: free
+PICK = dict(leaky=('quad_f', 2), iir2=('quad', 5))                              # features of the scores, components
+MDENSE = [(v, s, f) for v in np.linspace(10, 20, 9) for s in (1.0, 1.5, 2.0) for f in np.geomspace(2, 100, 9)]   # margin only
+MARG = [c for c in MDENSE if c[1] != 1.5]
+SUB = np.r_[0:30:2, 30:100:5, 100:350:20, 349]
+
+
+def fname(t, kind):
+    return f'{O.OUT}/family{O.SUF}_{t}{kind}.npz'                                # t: trend_, '' (spikes), pca_
+
+
+def curvature():
+    """P: r' P r = integral of (d2 r / dx2)^2 dx."""
+    h = np.diff(X)
+    w = (h[1:] + h[:-1]) / 2
+    M, i = np.zeros((348, 350)), np.arange(348)
+    M[i, i], M[i, i + 1], M[i, i + 2] = 1 / h[:-1] / w, -(1 / h[:-1] + 1 / h[1:]) / w, 1 / h[1:] / w
+    return T(M.T @ (w[:, None] * M))
+
+
+def rows(K, kind, r, W, ms, grad=True):
+    """relative variance + margin penalty of every row (condition x mode), gradient and Hessian in r."""
+    n = r.shape[1]
+    with torch.set_grad_enabled(grad):
+        r = r.detach().requires_grad_(grad)
+        b, a = O.to_ba(kind, r)
+        c = K._poly(b) / K._poly(a)
+        F = 1 / (1 + c * K.Pd)
+        J = K.cost_F(c * F)
+        v = W * J + 1e-6 * (r ** 2).sum(-1)
+        if np.isfinite(ms):
+            v = v + RHO * (torch.log(F.abs() / ms).clamp(min=0) ** 2).sum(-1)
+        val = torch.where(K._cl_stable(b.detach(), a.detach()) & torch.isfinite(v.detach()), v.detach(), torch.inf)
+        if not grad:
+            return val, J.detach()
+        g, = torch.autograd.grad(v.sum(), r, create_graph=True)
+        h = torch.stack([torch.autograd.grad(g[:, i].sum(), r, retain_graph=i < n - 1)[0] for i in range(n)], -1)
+    return val, g.detach(), h
+
+
+def optimise(K, kind, r, W, ms, lam, nc, iters=30, tol=1e-6, ref=None, eta=0.0, mono=0.0):
+    """r: (condition x mode, quantity). lam > 0: the modes of a condition move together (one step per condition); 0: every mode alone."""
+    n, M = r.shape[1], 350
+    P = lam * torch.kron(curvature(), torch.eye(n, dtype=bk.F64, device=D)) * M
+    grp, dx, sg = (nc, M) if lam else (nc * M, 1), T(np.diff(X))[:, None], T(np.array(SIGN[kind], float))
+    e_ = torch.as_tensor(eta, dtype=bk.F64, device=D).expand(len(r))
+    back = lambda r: (sg * r.reshape(nc, M, n).diff(dim=1)).clamp(max=0)        # slope against SIGN
+
+    def ev(r, grad=True):
+        o = rows(K, kind, r, W, ms, grad)
+        v = o[0] + (0 if ref is None else e_ * ((r - ref) ** 2).sum(-1))
+        t = v.reshape(grp).sum(1)
+        if lam:
+            t = t + torch.einsum('ci,ij,cj->c', (y := r.reshape(nc, -1)), P, y) + mono * M * (back(r) ** 2 / dx).sum((1, 2))
+        if not grad:
+            return t
+        if ref is None:
+            return t, o[1], o[2]
+        return t, o[1] + 2 * e_[:, None] * (r - ref), o[2] + 2 * e_[:, None, None] * torch.eye(n, dtype=bk.F64, device=D)
+
+    (t, g, h), mu, still = ev(r), torch.full((grp[0],), 1e-3, dtype=bk.F64, device=D), 0
+    for it in range(iters):
+        e, V = torch.linalg.eigh(h)
+        e = e.abs()
+        if lam:                                                                 # banded system of every condition
+            e = e + mu.repeat_interleave(M)[:, None] * e.mean()
+            A, i = (torch.zeros(nc, M * n, M * n, dtype=bk.F64, device=D) + 2 * P).reshape(nc, M, n, M, n), torch.arange(M, device=D)
+            A[:, i, :, i, :] += (V @ (e[..., None] * V.mT)).reshape(nc, M, n, n).transpose(0, 1)
+            gt = g.reshape(nc, -1) + 2 * r.reshape(nc, -1) @ P
+            if mono:
+                z = back(r)
+                w, u = 2 * mono * M * (z < 0) / dx, 2 * mono * M * sg * z / dx
+                gt = gt + (torch.nn.functional.pad(u, (0, 0, 1, 0)) - torch.nn.functional.pad(u, (0, 0, 0, 1))).reshape(nc, -1)
+                for q in range(n):
+                    for a_, b_, c_ in ((i[:-1], i[:-1], 1), (i[1:], i[1:], 1), (i[:-1], i[1:], -1), (i[1:], i[:-1], -1)):
+                        A[:, a_, q, b_, q] += c_ * w[:, :, q]
+            d = -torch.cholesky_solve(gt[..., None], torch.linalg.cholesky(A.reshape(nc, M * n, M * n)))[..., 0].reshape(-1, n)
+            d = d * (0.7 / d.abs().reshape(nc, -1).amax(1)).clamp(max=1).repeat_interleave(M)[:, None]
+        else:
+            d = -(V @ ((V.mT @ g[..., None])[..., 0] / (e + mu[:, None] * e.amax(-1, keepdim=True)))[..., None])[..., 0]
+            d = d * (0.5 / d.abs().amax(-1, keepdim=True)).clamp(max=1)
+        tx = ev(r + d, False)
+        up = tx < t
+        gain = float((t - tx)[up].sum()) / nc / M if bool(up.any()) else 0.0
+        r = torch.where(up.repeat_interleave(grp[1])[:, None], r + d, r)
+        mu = torch.where(up, mu / 4, mu * 6).clamp(1e-9, 1e9)
+        still = still + 1 if gain < tol else 0
+        if still > 7:
+            break
+        t, g, h = ev(r)
+    return r, it + 1
+
+
+def setup(kind):
+    K, J0, R = O.stack(kind)
+    return O.conds(), K, J0, (175 / J0.sum(1, keepdim=True) + 0.5 / J0).reshape(-1)   # mean over the modes: 1 at the optimum of each mode
+
+
+def report(kind, K, J0, r, cs, tag):
+    b, a = O.to_ba(kind, r)
+    J = rows(K, kind, r, torch.ones(len(r), dtype=bk.F64, device=D), np.inf, False)[1].reshape(len(cs), 350)
+    l, f = 100 * (np.sqrt(bk.n(J.sum(1) / J0.sum(1))) - 1), np.array(cs)[:, 2]
+    print(f'{kind} {tag}: extra residual (OG of the optimum) mean {l.mean():.2f}, max {l.max():.2f} %; by flux', *(f'{l[f == x].mean():.1f}' for x in O.FLUX),
+          f'; peak {float(O.peak(K, b, a).max()):.2f}', end='', flush=True)
+
+
+def trend(kind, rounds=3):
+    cs, K, J0, W = setup(kind)
+    r = ref = T(O.law(kind, cs).reshape(36 * 350, -1))
+    H = T((F := O.phi(cs, 'quad')) @ np.linalg.pinv(F))
+    for i in range(rounds):
+        t0 = time.time()
+        r, it = optimise(K, kind, r, W, O.lim(kind) * 0.99, LAM[kind], 36, ref=ref, eta=ETA, mono=MONO)
+        ref = (H @ r.reshape(36, -1)).reshape(r.shape)
+        report(kind, K, J0, r, cs, f'round {i + 1}')
+        print(f'; distance from the trend of the conditions (logit) {float((r - ref).std()):.3f}; {it} iterations, {time.time() - t0:.0f} s', flush=True)
+        np.savez(fname('trend_', kind), r=bk.n(r).reshape(36, 350, -1))
+
+
+def anchor():
+    """pull of every mode to the trend: 0.01 up to mode 20 (only the directions that do not change the residual are held), 1 from mode 40 (weaker: at high
+    flux the high modes leave the trend for the other solution)."""
+    return 10 ** np.interp(X, np.log([20, 40]), [-2, 0])
+
+
+def spikes(kind):
+    cs, K, J0, W = setup(kind)
+    r0 = T(np.load(fname('trend_', kind))['r'].reshape(36 * 350, -1))
+    r, it = optimise(K, kind, r0, W, O.lim(kind) * 0.99, 0, 36, ref=r0, eta=T(np.tile(anchor(), 36)))
+    report(kind, K, J0, r, cs, 'spikes')
+    print(f'; {it} iterations')
+    np.savez(fname('', kind), r=bk.n(r).reshape(36, 350, -1))
+
+
+def components(kind, K, W, R):
+    """PCA over the conditions of the curves R (condition, mode, quantity), in the metric of the residual: the Hessian of the relative variance of each
+    mode, mean of the conditions. -> mean, components (component, mode, quantity), scores (condition, component), singular values."""
+    nc, M, n = R.shape
+    e, V = torch.linalg.eigh(rows(K, kind, T(R.reshape(-1, n)), W, np.inf)[2])
+    e, V = np.linalg.eigh(bk.n((V @ (e.clamp(min=0)[..., None] * V.mT)).reshape(nc, M, n, n).mean(0)))
+    e = np.sqrt(np.maximum(e, 1e-3 * e[:, -1:]))
+    L, iL = np.einsum('mij,mj->mij', V, e), np.einsum('mij,mj->mij', V, 1 / e)       # y = (r - mean) L, r = mean + y iL'
+    mean = R.mean(0)
+    U, s, C = np.linalg.svd(np.einsum('cmi,mij->cmj', R - mean, L).reshape(nc, -1), full_matrices=False)
+    return mean, np.einsum('kmj,mij->kmi', C.reshape(nc, M, n), iL), U * s, s
+
+
+def padded(K, n):
+    """copy of K with n empty rows more (margin only)."""
+    K2 = type(K).__new__(type(K))
+    K2.__dict__.update(K.__dict__)
+    for q in ('Sp', 'Xi', 'var_phi'):
+        x = getattr(K, q)
+        setattr(K2, q, torch.cat([x, x.new_zeros((n,) + x.shape[1:])]))
+    return K2
+
+
+def polish(K, kind, W, mean, P, th, feats, ms, sub=SUB, iters=60):
+    """coefficients th (feature, component) of the scores: least residual with the margin, imposed at MDENSE (modes sub) too. None: unstable start."""
+    G0 = lambda cs, m: torch.einsum('cj,kmq->cmqjk', T(O.phi(cs, feats)), T(P[:, m])).reshape(len(cs) * len(m), mean.shape[1], -1)
+    A, r0 = torch.cat([G0(O.conds(), AR), G0(MDENSE, sub)]), torch.cat([T(mean).repeat(36, 1), T(mean[sub]).repeat(len(MDENSE), 1)])
+    K2, W2 = padded(K, len(A) - len(W)), torch.nn.functional.pad(W, (0, len(A) - len(W)))
+    ev = lambda x, g=True: rows(K2, kind, r0 + torch.einsum('rqp,p->rq', A, x), W2, ms, g)
+    x, mu = T(th).reshape(-1), 1e-3
+    v, g, h = ev(x)
+    if not bool(torch.isfinite(v).all()):
+        return None
+    v = float(v.sum())
+    for _ in range(iters):
+        gp, HP = torch.einsum('rqp,rq->p', A, g), torch.einsum('rqp,rqs->ps', A, torch.einsum('rqt,rts->rqs', h, A))
+        e, V = torch.linalg.eigh((HP + HP.T) / 2)
+        for _ in range(12):
+            y = x - V @ ((V.T @ gp) / (e.abs() + mu * e.abs().max() * 1e-2))
+            vy = float(ev(y, False)[0].sum())
+            if vy < v:
+                break
+            mu *= 5
+        else:
+            break
+        dv, x, mu = v - vy, y, max(mu / 5, 1e-10)
+        v, g, h = ev(x)
+        v = float(v.sum())
+        if dv < 1e-6 * len(W):
+            break
+    return bk.n(x).reshape(th.shape)
+
+
+def over(K, kind, mean, P, th, feats, lim):
+    """modes whose |RTF| peak is above lim somewhere in MDENSE."""
+    p = []
+    for c in np.array_split(np.array(MDENSE), 27):
+        r = mean + np.einsum('cj,jk,kmq->cmq', O.phi(c, feats), th, P)
+        p.append(bk.n(O.peak(K, *O.to_ba(kind, T(r.reshape(-1, r.shape[2]))))).reshape(len(c), 350).max(0))
+    return np.flatnonzero(np.max(p, 0) > lim)
+
+
+def refine(K, kind, W, mean, P, th, feats, ms, eta, iters=40):
+    """scores F th kept, mean and components of every mode refined alone: least residual of the 36 conditions with the margin on MARG, + eta (r - start)^2.
+    Modes unstable at the start take the trend, fitted on the same scores. -> mean, components, those modes."""
+    k, n = len(P), mean.shape[1]
+    Z0 = np.c_[np.ones(36), O.phi(O.conds(), feats) @ th]
+    Z, nc = T(np.r_[Z0, np.c_[np.ones(len(MARG)), O.phi(MARG, feats) @ th]]), 36 + len(MARG)
+    X0 = np.concatenate([mean[None], P]).transpose(1, 0, 2)                      # mode, 1 + component, quantity
+    Xs = np.einsum('jc,cmq->mjq', np.linalg.pinv(Z0), np.load(fname('trend_', kind))['r'])
+    W, out, bad = W.reshape(36, 350), X0.copy(), []
+    for ms_ in np.array_split(AR, 5):
+        M, i = len(ms_), torch.as_tensor(np.add.outer(np.arange(36) * 350, ms_).ravel(), device=D)
+        K2 = padded(K, 0)
+        for q in ('Sp', 'Xi', 'var_phi'):
+            x = getattr(K, q)[i]
+            setattr(K2, q, torch.cat([x, x.new_zeros((len(MARG) * M,) + x.shape[1:])]))
+        Wm = torch.cat([W[:, ms_].reshape(-1), W.new_zeros(len(MARG) * M)])
+        full = lambda X: torch.einsum('cj,mjq->cmq', Z, X).reshape(nc * M, n)
+        x, et = T(X0[ms_]), T(np.tile(eta[ms_], nc))
+
+        def ev(X, grad=True):
+            r = full(X)
+            o = rows(K2, kind, r, Wm, ms, grad)
+            v = (o[0] + et * ((r - ref) ** 2).sum(-1)).reshape(nc, M).sum(0)
+            if not grad:
+                return v
+            g = (o[1] + 2 * et[:, None] * (r - ref)).reshape(nc, M, n)
+            h = (o[2] + 2 * et[:, None, None] * torch.eye(n, dtype=bk.F64, device=D)).reshape(nc, M, n, n)
+            return v, torch.einsum('cj,cmq->mjq', Z, g).reshape(M, -1), torch.einsum('cj,ci,cmqt->mjqit', Z, Z, h).reshape(M, (k + 1) * n, -1)
+
+        ref = full(x)
+        u = ~torch.isfinite(ev(x, False))
+        bad += list(ms_[bk.n(u)])
+        x = torch.where(u[:, None, None], T(Xs[ms_]), x)
+        ref = full(x)
+        (v, g, h), mu, still = ev(x), torch.full((M,), 1e-3, dtype=bk.F64, device=D), 0
+        for _ in range(iters):
+            e, V = torch.linalg.eigh((h + h.mT) / 2)
+            d = -(V @ ((V.mT @ g[..., None]) / (e.abs() + mu[:, None] * e.abs().amax(-1, keepdim=True) * 1e-2)[..., None]))[..., 0].reshape(x.shape)
+            d = d * (0.7 / torch.einsum('cj,mjq->cmq', Z, d).abs().amax((0, 2))).clamp(max=1)[:, None, None]
+            vy = ev(x + d, False)
+            up = vy < v
+            gain = float((v - vy)[up].sum()) / M / 36 if bool(up.any()) else 0.0
+            x, mu = torch.where(up[:, None, None], x + d, x), torch.where(up, mu / 4, mu * 6).clamp(1e-9, 1e9)
+            still = still + 1 if gain < 1e-6 else 0
+            if still > 5:
+                break
+            v, g, h = ev(x)
+        out[ms_] = bk.n(x)
+    return out[:, 0], out[:, 1:].transpose(1, 0, 2), np.array(bad) + 1
+
+
+def pca(kind):
+    cs, K, J0, W = setup(kind)
+    (feats, k), lim = PICK[kind], O.lim(kind)
+    mean, P, sc, s = components(kind, K, W, np.load(fname('', kind))['r'])
+    print(f'{kind}: variance (metric of the residual) in 1 ... 8 components [%]:', *(f'{100 * x:.1f}' for x in np.cumsum(s ** 2)[:8] / (s ** 2).sum()))
+    F, P = O.phi(cs, feats), P[:k]
+    th = np.linalg.lstsq(F, sc[:, :k], rcond=None)[0]
+    print(kind, feats, 'R2 of the fit of the scores:', *(f'{1 - ((sc[:, i] - F @ th[:, i]) ** 2).sum() / (sc[:, i] ** 2).sum():.3f}' for i in range(k)))
+    if kind == 'leaky':                                                         # score coefficients with the margin (start: PCA scores, else the law)
+        law = O.law(kind, cs)
+        th = polish(K, kind, W, mean, P, th, feats, lim * 0.985)
+        if th is None:
+            th = polish(K, kind, W, mean, P, np.linalg.lstsq(F, np.linalg.lstsq(P.reshape(k, -1).T, (law - mean).reshape(36, -1).T, rcond=None)[0].T, rcond=None)[0], feats, lim * 0.985)
+        sub = SUB
+        for _ in range(5):                                                      # margin of the modes that are not in SUB
+            new = np.setdiff1d(over(K, kind, mean, P, th, feats, lim * 1.01), sub)
+            if not len(new):
+                break
+            sub = np.union1d(sub, new)
+            th = polish(K, kind, W, mean, P, th, feats, lim * 0.985, sub)
+    m, P, bad = refine(K, kind, W, mean, P, th, feats, lim * 0.985, anchor())
+    report(kind, K, J0, T((m + np.einsum('cj,jk,kmq->cmq', F, th, P)).reshape(36 * 350, -1)), cs, f'PCA, {k} components, {feats} scores')
+    print('; modes unstable at the start', bad, ', above the margin', over(K, kind, m, P, th, feats, lim * 1.01) + 1)
+    np.savez(fname('pca_', kind), mean=m, P=P, th=th, scores=sc[:, :k], s=s)
+
+
+def curves(kind, cs):
+    """logit curves (condition, mode, quantity) of the PCA law, any condition."""
+    d = np.load(fname('pca_', kind))
+    return d['mean'] + np.einsum('cj,jk,kmq->cmq', O.phi(cs, PICK[kind][0]), d['th'], d['P'])
+
+
+def ba(kind, r):
+    b, a = O.to_ba(kind, T(r.reshape(-1, r.shape[-1])))
+    return bk.n(b).reshape(len(r), 350, -1), bk.n(a).reshape(len(r), 350, -1)
+
+
+def coef(kind, r):
+    """plotted coefficients of logits r."""
+    y = np.array(O.TOP[kind]) / (1 + np.exp(-r))
+    i = slice(1, 2) if kind == 'leaky' else slice(1, 3)
+    y[..., i] = 1 - y[..., i]
+    return y
+
+
+def plot():
+    from matplotlib.lines import Line2D
+    from matplotlib.ticker import NullLocator
+    S, m, cs, FL = O.S, AR + 1, O.conds(), O.FLUX
+    R, cell, Rm, Jm = {c: np.load(O.name(*c)) for c in cs}, {v: O.cell(v) for v in O.WIND}, {}, {}
+    ST = (('law', '--', 'polynomial law'), ('mode', ':', 'one family, each mode'), ('pca', '-', 'one family, PCA'))
+    win = [Line2D([], [], color=O.COL[v], lw=2, label=f'$V_{{eff}}$ {v:g} m/s') for v in O.WIND]
+    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.6), (0.4, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8)))
+    save = lambda fig, n: O.save(fig, f'family{O.SUF}_{n}')
+    for kind, _, _ in O.KIND:
+        r, lab, (feats, nk) = dict(law=O.law(kind, cs), mode=np.load(fname('', kind))['r'], pca=curves(kind, cs)), O.LABEL[kind], PICK[kind]
+        for t in r:
+            b, a = ba(kind, r[t])
+            for i, c in enumerate(cs):
+                q = O.C.Controller(kind, b[i], a[i], AR)
+                Rm[kind, t, c], Jm[kind, t, c] = float(np.sqrt(O.Q.frozen(cell[c[0]], q, c[1], c[2]))), cell[c[0]].loop(c[1], c[2], R[c][kind + '|og']).cost(q)
+        ym, yp = coef(kind, r['mode']), coef(kind, r['pca'])
+        fig, ax = S.fig_mm(230, 50 + 38 * len(lab), len(lab), len(FL), sharex=True, sharey='row')       # coefficients, seeing 1.5
+        for i, c in enumerate(cs):
+            if c[1] == 1.5:
+                o = O.values(kind, R[c][kind + '|b_opt'], R[c][kind + '|a_opt'])
+                for q in range(len(lab)):
+                    x = ax[q, FL.index(c[2])]
+                    x.plot(m, o[:, q], color=O.COL[c[0]], lw=0.5, ls=':', alpha=0.45, zorder=1)
+                    x.plot(m, ym[i, :, q], color=O.COL[c[0]], lw=1.1, ls='--')
+                    x.plot(m, yp[i, :, q], color=O.COL[c[0]], lw=1.6)
+                    O.logx(x, YL[kind][q])
+        for j, f in enumerate(FL):
+            ax[0, j].set_title(f'{f:g} e$^-$/ms/subap', fontsize=9.5)
+            ax[-1, j].set_xlabel('KL mode')
+        for q, t in enumerate(lab):
+            ax[q, 0].set_ylabel(t)
+        fig.legend(handles=win + [Line2D([], [], color=S.GREY, ls=l, lw=w, label=t) for l, w, t in (('-', 1.6, f'PCA, {nk} components, fitted scores'), ('--', 1.1, 'each mode optimised, one family'),
+                                                                                                    (':', 0.7, 'each mode optimised, free'))], loc='outside lower center', ncol=2, fontsize=9.5)
+        fig.suptitle('Seeing 1.5″', fontsize=10.5)
+        save(fig, f'{kind}_coeffs')
+        d, fl = np.load(fname('pca_', kind)), np.geomspace(2, 100, 40)
+        sd, s2 = (O.phi(cs, feats) @ d['th']).std(0), d['s'] ** 2
+        fig, ax = S.fig_mm(70 + 45 * nk, 45 + 36 * len(lab), len(lab), nk + 1, sharex=True)     # mean and components (change of logit for +1 rms of the score)
+        for q, t in enumerate(lab):
+            for j in range(nk + 1):
+                x = ax[q, j]
+                x.plot(m, coef(kind, d['mean'])[:, q] if j == 0 else d['P'][j - 1, :, q] * sd[j - 1], color='#2A78D6', lw=1)
+                O.logx(x)
+                if j:
+                    x.axhline(0, color='k', lw=0.5)
+                if q == 0:
+                    x.set_title(f'Component {j} ({100 * s2[j - 1] / s2.sum():.1f} %)' if j else 'Mean (coefficient value)', fontsize=9.5)
+                if q == len(lab) - 1:
+                    x.set_xlabel('KL mode')
+            ax[q, 0].set_ylabel(t)
+            y = [a.get_ylim() for a in ax[q, 1:]]
+            for a in ax[q, 1:]:
+                a.set_ylim(min(v[0] for v in y), max(v[1] for v in y))
+        save(fig, f'{kind}_components')
+        fig, ax = S.fig_mm(230, 40 + 50 * len(O.SEE), len(O.SEE), nk, sharex=True, sharey='col')     # scores
+        for i, s in enumerate(O.SEE):
+            for j in range(nk):
+                x = ax[i, j]
+                for v in O.WIND:
+                    x.plot(fl, (O.phi([(v, s, f) for f in fl], feats) @ d['th'])[:, j], color=O.COL[v], lw=1.4)
+                    x.plot(FL, [d['scores'][cs.index((v, s, f)), j] for f in FL], color=O.COL[v], ls='', marker='o', ms=4)
+                x.set_xscale('log')
+                x.set_xticks(FL, [f'{f:g}' for f in FL])
+                x.xaxis.set_minor_locator(NullLocator())
+                if i == 0:
+                    x.set_title(f'Component {j + 1} ({100 * s2[j] / s2.sum():.1f} %)', fontsize=9.5)
+                if i == 2:
+                    x.set_xlabel('Flux [e$^-$/ms/subap]')
+                if j == 0:
+                    x.set_ylabel(f'Score, seeing {s:g}″')
+        fig.legend(handles=win + [Line2D([], [], color=S.GREY, ls='', marker='o', ms=4, label='PCA of the 36 conditions'), Line2D([], [], color=S.GREY, lw=1.4, label='fit')],
+                   loc='outside lower center', ncol=3, fontsize=9.5)
+        save(fig, f'{kind}_scores')
+    fig, ax = S.fig_mm(200, 185, 3, 3, sharex=True, sharey=True)
+    for i, s in enumerate(O.SEE):
+        for j, v in enumerate(O.WIND):
+            x, wn = ax[i, j], np.array([np.sqrt(float(R[v, s, f]['wiener'])) for f in FL])
+            x.axhline(1, color='#D62728', lw=1.2, label='Wiener bound')
+            for kind, t, col in O.KIND:
+                x.plot(FL, [float(R[v, s, f][kind + '|rms_opt']) for f in FL] / wn, color=col, lw=0.8, alpha=0.5, label=f'{t}, optimum of each mode')
+                for k, ls, l in ST:
+                    x.plot(FL, [Rm[kind, k, (v, s, f)] for f in FL] / wn, color=col, ls=ls, marker='o', ms=3, lw=1.5, label=f'{t}, {l}')
+            x.set(xscale='log', title=f'$V_{{eff}}$ {v:g} m/s, seeing {s:g}″')
+            x.set_xticks(FL, [f'{f:g}' for f in FL])
+            x.xaxis.set_minor_locator(NullLocator())
+            if j == 0:
+                x.set_ylabel('Residual / Wiener bound')
+            if i == 2:
+                x.set_xlabel('Flux [e$^-$/ms/subap]')
+    fig.legend(*ax[0, 0].get_legend_handles_labels(), loc='outside lower center', ncol=3, fontsize=9)
+    save(fig, 'residual')
+    save(O.per_mode({c: {l: (ls, Jm['leaky', k, c], Jm['iir2', k, c]) for k, ls, l in ST if k != 'mode'} for c in O.EXAMPLES}, R), 'residual_per_mode')
+    with open(f'{O.OUT}/family{O.SUF}_summary.csv', 'w') as fh:
+        w = csv.writer(fh)
+        w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', 'controller', 'wiener [nm]', 'optimum [nm]', *(f'{l} [nm]' for _, _, l in ST)])
+        for c in cs:
+            for kind, _, _ in O.KIND:
+                w.writerow([*c, kind, *(f'{x:.2f}' for x in (float(np.sqrt(R[c]['wiener'])), float(R[c][kind + '|rms_opt']), *(Rm[kind, k, c] for k, _, _ in ST)))])
+    for kind, _, _ in O.KIND:
+        for k, _, l in ST:
+            x = np.array([100 * (Rm[kind, k, c] / float(R[c][kind + '|rms_opt']) - 1) for c in cs])
+            print(f'{kind} {l}: loss mean {x.mean():.2f}, max {x.max():.2f} % at {cs[int(x.argmax())]}; by flux', *(f'{x[[c[2] == f for c in cs]].mean():.1f}' for f in FL),
+                  '; examples', *(f'{Rm[kind, k, c]:.1f}' for c in O.EXAMPLES))
+
+
+def spectra(*c):
+    """optimum of each mode, polynomial law and PCA of one controller per figure, at the OG of its optimum; default: the 4 EXAMPLES."""
+    for c in [tuple(float(x) for x in c)] if c else O.EXAMPLES:
+        q = np.load(O.name(*c))
+        for k, t, col in O.KIND:
+            (bl, al), (b, a) = O.ctrl(k, [c]), ba(k, curves(k, [c]))
+            O.spectra(c, k, {'optimum of each mode': ('#8A8F98', '-', q[k + '|b_opt'], q[k + '|a_opt']), 'polynomial law': ('#000000', '--', bl[0], al[0]),
+                             'one family, PCA': ('#2A78D6', '-', b[0], a[0])}, tag=f'family{O.SUF}_')
+
+
+def check():
+    O.check(lambda kind, cs: ba(kind, curves(kind, cs)), 'PCA')
+
+
+if __name__ == '__main__':
+    O.init()
+    dict(trend=trend, spikes=spikes, pca=pca, plot=plot, spectra=spectra, check=check)[sys.argv[1]](*sys.argv[2:])

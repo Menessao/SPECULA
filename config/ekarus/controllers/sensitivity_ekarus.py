@@ -2,21 +2,16 @@
 Sensitivity of the leaky / IIR2 coefficients optimised at a nominal condition to seeing, flux, wind speed and OG errors,
 against the Wiener bound of the NEW condition (ekarus, inputs and model of eb_ekarus.py).
 
-usage (from config/ekarus, specula env; AO_DEVICE=cuda:N picks the GPU):
+usage (from config/ekarus/controllers, specula env; AO_DEVICE=cuda:N picks the GPU):
   python sensitivity_ekarus.py check                      # OG files + validation against eb_ekarus (run it first)
   python sensitivity_ekarus.py frozen [FLUX ...]          # frozen controllers + Wiener at the nominal rMod / fs
   python sensitivity_ekarus.py grid                       # Wiener with rMod / fs re-optimised (full grid, all fluxes)
   python sensitivity_ekarus.py reopt [FLUX ...]           # leaky / IIR2 re-optimised, nominal rMod / fs
   python sensitivity_ekarus.py plot
-  python sensitivity_ekarus.py coeffs [FLUX ...]          # optimal leaky gain / leak per mode vs seeing and wind
-  python sensitivity_ekarus.py smooth [FLUX ...]          # smooth laws of those coefficients, fitted on the residual
-  python sensitivity_ekarus.py laws [FLUX ...]            # 1-2 parameter curves for gain and leak, tuned on the residual
-  python sensitivity_ekarus.py cuts [FLUX ...]            # the same with own coefficients up to one cut-off mode (30 ... 100)
-  python sensitivity_ekarus.py plotcoeffs
 Results: results/ekarus/eb_ekarus/40x40_350modes/sensitivity/ (json per stage and flux, figures, csv).
 
 STATUS 2026-12-20: 1000 e- dropped from FLUXES, figures and csv on disk not redrawn yet (they still include it). To do:
-pass fmax=FMAX / f to series() for 'flux' in plot() (points brighter than m = 0), then rerun plot and plotcoeffs.
+pass fmax=FMAX / f to series() for 'flux' in plot() (points brighter than m = 0), then rerun plot.
 
 Nominal: 1.5", nominal wind, FLUX e-/ms/subap40, rMod / fs / EMCCD gain of the Wiener optimum of eb_ekarus at that flux.
 - seeing, flux, wind ('tracked' OG): the controller divides by the TRUE OG, which is the fixed point OG(residual) of the
@@ -35,9 +30,11 @@ Nominal: 1.5", nominal wind, FLUX e-/ms/subap40, rMod / fs / EMCCD gain of the W
 import os
 import sys
 import copy
+import csv
 import json
 import time
 from functools import lru_cache
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import torch
 from astropy.io import fits
@@ -249,7 +246,7 @@ def load(name):
 def run_frozen(flux):
     rm, fs = nominal(flux)
     ct = {k: controller(flux, k) for k in KINDS}
-    out, cells, t0 = {}, {}, time.time()
+    out, t0 = {}, time.time()
     cell = Cell(rm, fs)
     for par, v, s, x, k in conditions(flux):
         c = cell if k == 1 else Cell(rm, fs, k)
@@ -323,344 +320,6 @@ def run_reopt(flux):
         print(f'reopt {flux:g} e- {q}: {np.sqrt(r["leaky"]):.2f} {np.sqrt(r["iir2"]):.2f} nm, {time.time() - t0:.0f} s', flush=True)
 
 
-CS, CW = (1.0, 1.25, 1.5, 1.75, 2.0), (0.5, 0.5 ** 0.5, 1.0, 2 ** 0.5, 2.0)
-
-
-def run_coeffs(flux):
-    """optimal leaky integrator, every mode, at the nominal rMod / fs: u[t] = leak u[t-1] + gain (measurement / OG)."""
-    C.RHO_LEAK = 1 - 1e-9                              # leak capped at 1 (0.9995 in eb_ekarus and the other stages)
-    rm, fs = nominal(flux)
-    M = np.log(np.arange(E.NMODES) + 1)
-    f = f'{OUT}/coeffs_leaky_{flux:g}.npz'
-    out = dict(np.load(f)) if os.path.exists(f) else {}
-    for par, v in [('seeing', x) for x in CS] + [('wind', x) for x in CW]:
-        q = key(par, v)
-        if q + '|gain' in out:
-            continue
-        t0 = time.time()
-        s, cell = (v, Cell(rm, fs)) if par == 'seeing' else (NOM_S, Cell(rm, fs, v))
-        r2 = wiener(cell, s, flux)
-        for _ in range(12):
-            old, og = r2, og_of(rm, s, r2)
-            c = cell.loop(s, flux, og, modes=E.SUBM).optimize('leaky')
-            Jb = cell.loop(s, flux, og).bound('siso')['J']
-            r2 = float((Jb * np.exp(np.interp(M, M[E.SUBM], np.log(c.J / Jb[E.SUBM])))).sum())
-            if abs(r2 / old - 1) < 3e-3:
-                break
-        og = og_of(rm, s, r2)
-        cs = [cell.loop(s, flux, og, modes=np.arange(i, min(i + 50, E.NMODES))).optimize('leaky') for i in range(0, E.NMODES, 50)]
-        out.update({q + '|gain': np.concatenate([c.b[:, 0] for c in cs]), q + '|leak': -np.concatenate([c.a[:, 1] for c in cs]),
-                    q + '|J': np.concatenate([c.J for c in cs]), q + '|og': og})
-        np.savez(f, **out)
-        torch.cuda.empty_cache()
-        print(f'coeffs {flux:g} e- {q}: {np.sqrt(out[q + "|J"].sum()):.2f} nm, {time.time() - t0:.0f} s', flush=True)
-
-
-def smooth_law(p):
-    """(gain, 1 - leak) per mode: ln gain quadratic and ln(1 - leak) linear in ln(mode)."""
-    x = np.log(np.arange(E.NMODES) + 1) - 4
-    return np.exp(np.polyval(p[:3], x)), np.minimum(np.exp(np.polyval(p[3:], x)), 0.97)
-
-
-def run_smooth(flux):
-    """5-parameter law minimising the total residual."""
-    from scipy.optimize import minimize
-    rm, fs = nominal(flux)
-    d, out = dict(np.load(f'{OUT}/coeffs_leaky_{flux:g}.npz')), load(f'coeffs_smooth_{flux:g}')
-    for par, v in [('seeing', x) for x in CS] + [('wind', x) for x in CW]:
-        q = key(par, v)
-        if q in out or q + '|gain' not in d:
-            continue
-        t0 = time.time()
-        s, k = (v, 1.0) if par == 'seeing' else (NOM_S, v)
-        L = Cell(rm, fs, k).loop(s, flux, d[q + '|og'])
-        J0 = d[q + '|J']
-
-        def cost(p):
-            g, l1 = smooth_law(p)
-            b = bk.t(g[:, None], bk.F64, bk.DEV64)
-            a = bk.t(np.stack([np.ones(E.NMODES), l1 - 1], 1), bk.F64, bk.DEV64)
-            ct = L._poly(b) / L._poly(a)
-            S_ = 1 / (1 + ct * L.Pd)
-            over = torch.relu(20 * torch.log10(S_.abs().amax(-1)) - 20.05)
-            J = L.cost_F(ct * S_)
-            return (J, over.sum()) if bool(L._cl_stable(b, a).all()) else (None, None)
-
-        def f(p):
-            J, over = cost(p)
-            return 1e6 if J is None else float(J.sum()) / J0.sum() + 0.1 * float(over)
-
-        x = np.log(np.arange(E.NMODES) + 1) - 4
-        p = np.r_[np.polyfit(x, np.log(d[q + '|gain']), 2), np.polyfit(x, np.log(1 - d[q + '|leak']), 1)]
-        while f(p) > 100:                              # unstable start: lower every gain
-            p[2] -= 0.05
-        for step in (0.1, 0.03):                       # restarted simplex
-            sx = np.vstack([p, p + step * np.diag([0.5, 1, 1, 1, 2])])
-            p = minimize(f, p, method='Nelder-Mead', options=dict(initial_simplex=sx, maxiter=300, xatol=1e-4, fatol=1e-6)).x
-        J = bk.n(cost(p)[0])
-        out[q] = dict(p=list(p), nm=float(np.sqrt(J.sum())), opt_nm=float(np.sqrt(J0.sum())), worst=float((J / J0).max()))
-        save(f'coeffs_smooth_{flux:g}', out)
-        print(f'smooth {flux:g} e- {q}: {out[q]["nm"]:.2f} nm, optimum {out[q]["opt_nm"]:.2f}, worst mode x{out[q]["worst"]:.2f}, '
-              f'{time.time() - t0:.0f} s', flush=True)
-
-
-G_TAB, L_TAB = np.geomspace(0.02, 1.6, 160), np.geomspace(1e-5, 0.999, 160)      # gain, 1 - leak
-JG, JL = 45, 100                                       # last mode with its own gain / its own leak
-
-
-def cost_table(L):
-    """exact J (gain, 1 - leak, mode) of the leaky integrator; inf if unstable."""
-    g = bk.t(G_TAB, bk.F64, bk.DEV64)
-    A_, B_ = (L.wts * L.Gam * L.Sp).T, (L.wts * L.Xi).T
-    T = np.empty((len(G_TAB), len(L_TAB), E.NMODES))
-    for i, l1 in enumerate(L_TAB):
-        a = bk.t(np.tile([1, l1 - 1], (len(g), 1)), bk.F64, bk.DEV64)
-        ct = g[:, None] / (1 + (l1 - 1) * L.z1)
-        S_ = 1 / (1 + ct * L.Pd)
-        F = ct * S_
-        J = L.var_phi + (F.abs() ** 2) @ A_ - 2 * (F @ B_).real
-        ok = L._cl_stable(g[:, None], a)
-        T[:, i] = bk.n(torch.where(ok[:, None], J, torch.full_like(J, np.inf)))
-    return T
-
-
-def table_at(T, g, l1, modes):
-    """bilinear interpolation in (ln gain, ln(1 - leak)); inf cells count as 1e3 x the mode's best (a wall for the fits)."""
-    m = np.asarray(modes)
-    u = np.clip(np.log(g / G_TAB[0]) / np.log(G_TAB[1] / G_TAB[0]), 0, len(G_TAB) - 1.001)
-    v = np.clip(np.log(l1 / L_TAB[0]) / np.log(L_TAB[1] / L_TAB[0]), 0, len(L_TAB) - 1.001)
-    i, k = u.astype(int), v.astype(int)
-    a, b = u - i, v - k
-    w = lambda x: np.where(np.isfinite(x), x, 1e3)
-    return ((1 - a) * ((1 - b) * w(T[i, k, m]) + b * w(T[i, k + 1, m])) + a * ((1 - b) * w(T[i + 1, k, m]) + b * w(T[i + 1, k + 1, m])))
-
-
-def radial_n():
-    from specula.mmlib.utils import radial_order
-    return np.asarray(radial_order(np.arange(E.NMODES)), float)
-
-
-# curves y(mode) with 1 or 2 parameters: p[0] = ln(value at the reference mode), p[1] = slope
-LAWS = dict(one=(1, lambda p, x, n, fixed: p[0] + fixed * x),          # gain: constant; 1 - leak: proportional to the mode number
-            pow=(2, lambda p, x, n, fixed: p[0] + p[1] * x),           # power law of the mode number
-            exp=(2, lambda p, x, n, fixed: p[0] + p[1] * n),           # exponential of the radial order
-            sqrt=(2, lambda p, x, n, fixed: p[0] + p[1] * np.exp(x / 2)),                # exponential of sqrt(mode)
-            lin=(2, lambda p, x, n, fixed: p[0] + p[1] * np.exp(x)),                     # exponential of the mode number
-            hyp=(2, lambda p, x, n, fixed: p[0] - np.log1p(np.exp(p[1] + x))),           # 1 / (1 + m / m0)
-            sat=(2, lambda p, x, n, fixed: -np.log1p(np.exp(-(p[0] + p[1] * x)))))       # u / (1 + u), u = (m / m0)^p: < 1
-
-
-CUTS = (30, 40, 50, 75, 100)
-LAW = 'all|lin|sat'           # chosen, every mode: gain = g0 exp(-b m / 100), leak = 1 / (1 + (m / m1)^p)
-
-
-def run_cuts(flux):
-    """run_laws with the same cut-off mode for gains and leaks, and the best curve families."""
-    run_laws(flux, {f'cut{c}': (c, c) for c in CUTS}, (('exp', 'one'), ('exp', 'pow'), ('pow', 'one'), ('pow', 'pow')), 'cuts')
-
-
-def run_nocut(flux):
-    """one smooth formula for every mode (no cut-off), 2 parameters per curve and per condition."""
-    run_laws(flux, dict(all=(0, 0)), [(a, b) for a in ('exp', 'sqrt', 'lin', 'hyp') for b in ('pow', 'sat')], 'nocut')
-
-
-def run_laws(flux, lead=None, fam=None, name='laws'):
-    """Leaky integrator from 1- or 2-parameter curves for the gain and for 1 - leak, the parameters minimising the total
-    residual (not a fit of the per-mode coefficients). Scopes: 'all' = curves for every mode; 'hybrid' = own gain for modes
-    <= JG, own leak for modes <= JL (for modes JG+1..JL: the best leak with the gain of the curve), curves above."""
-    from scipy.optimize import minimize
-    rm, fs = nominal(flux)
-    d, out, arr = dict(np.load(f'{OUT}/coeffs_leaky_{flux:g}.npz')), {}, {}
-    allm = np.arange(E.NMODES)
-    x, nr = np.log((allm + 1.0) / JL), (radial_n() - radial_n()[JL - 1]) / 10
-    lead = lead or dict(all=(0, 0), hybrid=(JG, JL))
-    fam = fam or [(a, b) for a in ('one', 'pow', 'exp') for b in ('one', 'pow', 'exp')]
-    for par, v in [('seeing', q) for q in CS] + [('wind', q) for q in CW]:
-        q, t0 = key(par, v), time.time()
-        s, k = (v, 1.0) if par == 'seeing' else (NOM_S, v)
-        L = Cell(rm, fs, k).loop(s, flux, d[q + '|og'])
-        J0 = d[q + '|J']
-        Tn = cost_table(L) / J0
-        g0, l0 = d[q + '|gain'], 1 - d[q + '|leak']
-        Lbest = np.where(np.isfinite(Tn), Tn, 1e3).min(1)              # best leak for each tabulated gain (gain, mode)
-        r = dict(opt=float(np.sqrt(J0.sum())))
-        for scope, (jg, jl) in lead.items():
-            mid, hi, own = allm[jg:jl], allm[jl:], float(J0[:jg].sum())
-            for kg, kl in fam:
-                (ng, fg), (nl, fl) = LAWS[kg], LAWS[kl]
-                curve = lambda p: (np.exp(fg(p[:ng], x, nr, 0.0)), np.minimum(np.exp(fl(p[ng:], x, nr, 1.0)), 0.97))
-
-                def score(p):
-                    g, l1 = curve(p)
-                    u = np.clip(np.log(g[mid] / G_TAB[0]) / np.log(G_TAB[1] / G_TAB[0]), 0, len(G_TAB) - 1.001)
-                    i = u.astype(int)
-                    cm = (1 - u + i) * Lbest[i, mid] + (u - i) * Lbest[i + 1, mid]
-                    return (own + float((cm * J0[mid]).sum() + (table_at(Tn, g[hi], l1[hi], hi) * J0[hi]).sum())) / J0.sum()
-
-                best = None
-                for ga in (0.7, 0.4):
-                    for sg in ((0.0, -0.4) if ng == 2 else (0.0,)):
-                        for la in (0.05, 0.2, 0.7):
-                            p0 = np.r_[np.log(ga), [sg] * (ng - 1), np.log(la), [1.0] * (nl - 1)]
-                            o = minimize(score, p0, method='Nelder-Mead', options=dict(maxiter=600, xatol=1e-4, fatol=1e-7))
-                            best = o if best is None or o.fun < best.fun else best
-                g, l1 = curve(best.x)
-                g[:jg], l1[:jg] = g0[:jg], l0[:jg]
-                for m in mid:
-                    l1[m] = L_TAB[np.argmin(table_at(Tn, np.full(len(L_TAB), g[m]), L_TAB, np.full(len(L_TAB), m)))]
-                J = L.cost(C.Controller('leaky', g[:, None], np.stack([np.ones(E.NMODES), l1 - 1], 1), allm))
-                nm = f'{scope}|{kg}|{kl}'
-                r[nm] = dict(nm=float(np.sqrt(J.sum())), worst=float(np.max(J / J0)), p=list(best.x))
-                arr[f'{q}|{nm}|gain'], arr[f'{q}|{nm}|leak'] = g, 1 - l1
-        out[q] = r
-        save(f'coeffs_{name}_{flux:g}', out)
-        np.savez(f'{OUT}/coeffs_{name}_{flux:g}.npz', **arr)
-        print(f'{name} {flux:g} e- {q}: opt {r["opt"]:.2f} | ' + ' '.join(f'{n} {100 * (z["nm"] / r["opt"] - 1):.1f}%' for n, z in r.items() if n != 'opt')
-              + f' ({time.time() - t0:.0f} s)', flush=True)
-
-
-def run_shared(cuts=(30, 40, 50)):
-    """One law for all 40 conditions: own gain and leak up to the cut-off mode c; above it gain(m) = g_c f(m), 1 - leak(m) = l_c h(m)
-    with the same slopes for every flux, seeing and wind. 'level': g_c and l_c tuned per condition; 'anchor': g_c and l_c read
-    from the last own modes (geometric mean over c-9..c, brought to c with the law), nothing to tune per condition."""
-    from scipy.optimize import minimize
-    allm, nr, cases = np.arange(E.NMODES), radial_n(), []
-    for flux in FLUXES:
-        rm, fs = nominal(flux)
-        d = dict(np.load(f'{OUT}/coeffs_leaky_{flux:g}.npz'))
-        for par, v in [('seeing', q) for q in CS] + [('wind', q) for q in CW]:
-            q = key(par, v)
-            s, k = (v, 1.0) if par == 'seeing' else (NOM_S, v)
-            L = Cell(rm, fs, k).loop(s, flux, d[q + '|og'])
-            cases.append(dict(n=f'{flux:g}|{q}', T=(cost_table(L) / d[q + '|J']).astype(np.float32), J0=d[q + '|J'],
-                              g=d[q + '|gain'], l1=np.clip(1 - d[q + '|leak'], L_TAB[0], 0.97)))
-        print(f'shared: tables {flux:g} e- done', flush=True)
-    out, arr = load('coeffs_shared'), {}
-    for c in cuts:
-        hi, w = allm[c:], allm[c - 10:c]
-        gx = dict(exp=lambda m: (nr[m] - nr[c - 1]) / 10, pow=lambda m: np.log((m + 1.0) / c))
-        lx = lambda m: np.log((m + 1.0) / c)
-        for kg in ('exp', 'pow'):
-            def law(z, sl, lev, m=hi):
-                return np.exp(np.minimum(lev[0] + sl[0] * gx[kg](m), 0.4)), np.exp(np.clip(lev[1] + sl[1] * lx(m), np.log(L_TAB[0]), np.log(0.97)))
-
-            def anchor(z, sl):
-                return [float(np.mean(np.log(z['g'][w]) - sl[0] * gx[kg](w))), float(np.mean(np.log(z['l1'][w]) - sl[1] * lx(w)))]
-
-            def excess(z, sl, lev):
-                g, l1 = law(z, sl, lev)
-                return float((table_at(z['T'], g, l1, hi) * z['J0'][hi]).sum() + z['J0'][:c].sum()) / z['J0'].sum() - 1
-
-            def level(z, sl):
-                a = [z.get('lev'), anchor(z, sl)]
-                o = [minimize(lambda p: excess(z, sl, p), p0, method='Nelder-Mead', options=dict(maxiter=200, xatol=1e-3, fatol=1e-6)) for p0 in a if p0 is not None]
-                o = min(o, key=lambda r: r.fun)
-                z['lev'] = list(o.x)
-                return z['lev']
-
-            for how, lv in (('anchor', anchor), ('level', level)):
-                for kl in ('pow', 'one'):
-                    for z in cases:
-                        z.pop('lev', None)
-                    full = (lambda p: p) if kl == 'pow' else (lambda p: [p[0], 1.0])
-                    f = lambda p: float(np.mean([excess(z, full(p), lv(z, full(p))) for z in cases]))
-                    o = min((minimize(f, p0[:2 if kl == 'pow' else 1], method='Nelder-Mead', options=dict(maxiter=60, xatol=3e-3, fatol=1e-6))
-                             for p0 in (([-0.4, 1.0], [-0.1, 2.0]) if how == 'anchor' else ([-0.3, 1.5],))), key=lambda r: r.fun)
-                    sl, nm = full(list(o.x)), f'cut{c}|{kg}|{kl}|{how}'
-                    ex = {}
-                    for z in cases:
-                        lev = lv(z, sl)
-                        g, l1 = law(z, sl, lev)
-                        ex[z['n']] = dict(e=100 * (np.sqrt(1 + excess(z, sl, lev)) - 1), lev=list(lev))
-                        arr[f'{nm}|{z["n"]}|gain'], arr[f'{nm}|{z["n"]}|leak'] = np.r_[z['g'][:c], g], 1 - np.r_[z['l1'][:c], l1]
-                    e = np.array([q['e'] for q in ex.values()])
-                    out[nm] = dict(slopes=list(map(float, sl)), mean=float(e.mean()), worst=float(e.max()), cases=ex)
-                    print(f'shared {nm}: slopes {sl[0]:.3f} {sl[1]:.3f}, extra residual mean {e.mean():.2f}% worst {e.max():.2f}% ({list(ex)[int(e.argmax())]})', flush=True)
-                    save('coeffs_shared', out)
-                    np.savez(f'{OUT}/coeffs_shared.npz', **arr)
-
-
-def plot_coeffs():
-    import csv
-    import matplotlib.pyplot as plt
-    from matplotlib.ticker import FuncFormatter
-    j = np.arange(E.NMODES) + 1
-    for flux in FLUXES:
-        if not os.path.exists(f'{OUT}/coeffs_leaky_{flux:g}.npz'):
-            continue
-        d, (rm, fs) = dict(np.load(f'{OUT}/coeffs_leaky_{flux:g}.npz')), nominal(flux)     # conditions still missing: skipped
-        f = f'{OUT}/coeffs_nocut_{flux:g}.npz'
-        sm = dict(np.load(f)) if os.path.exists(f) else {}
-        law = lambda k: (sm[f'{k}|{LAW}|gain'], 1 - sm[f'{k}|{LAW}|leak'])
-        fig, ax = S.fig_mm(170, 120, 2, 2, sharex=True, sharey='row')
-        for c, (par, vs, t) in enumerate((('seeing', CS, 'Seeing (nominal wind)'), ('wind', CW, 'Wind speed (1.5″ seeing)'))):
-            for v, col in zip(vs, plt.cm.viridis(np.linspace(0, 0.9, 5))):
-                if key(par, v) + '|gain' not in d:
-                    continue
-                kw = dict(color=col, lw=1.2, label=f'{v:g}″' if par == 'seeing' else f'×{v:.2g}')
-                ax[0, c].plot(j, 1 - d[key(par, v) + '|leak'], **kw)
-                ax[1, c].plot(j, d[key(par, v) + '|gain'], **kw)
-                if sm:
-                    g, l1 = law(key(par, v))
-                    ax[0, c].plot(j, l1, '--', color=col, lw=1.1)
-                    ax[1, c].plot(j, g, '--', color=col, lw=1.1)
-            ax[0, c].set_title(t)
-            ax[0, c].set(yscale='log', ylim=(1e-4, 1))
-            ax[0, c].legend(loc='lower right', ncol=2)
-            ax[1, c].set(xscale='log', xlabel='KL mode', xlim=(1, E.NMODES), ylim=(0, 1))
-            ax[1, c].xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'))
-        ax[0, 0].set_ylabel('1 − leak')
-        if sm:
-            h = [ax[1, 0].plot([], [], ls, color=S.GREY)[0] for ls in ('-', '--')]
-            ax[1, 0].legend(h, ['optimal, per mode', 'law, 2 parameters per curve'], loc='lower left')
-        ax[1, 0].set_ylabel('Gain (OG-compensated)')
-        fig.suptitle(f'Leaky integrator, {flux:g} e$^-$/ms/subap, rMod {rm:.0f}, {fs:.0f} Hz', fontsize=10)
-        fig.savefig(f'{OUT}/coeffs_leaky_{flux:g}.png')
-        fig.savefig(f'{OUT}/coeffs_leaky_{flux:g}.pdf')
-        plt.close(fig)
-        with open(f'{OUT}/coeffs_leaky_{flux:g}.csv', 'w') as fh:
-            w = csv.writer(fh)
-            ks = [key('seeing', v) for v in CS] + [key('wind', v) for v in CW]
-            ks = [k for k in ks if k + '|gain' in d]
-            w.writerow(['mode'] + [f'{n} {k.replace("|", " ")}' for k in ks for n in ('leak', 'gain', 'og')]
-                       + [f'{n} {k.replace("|", " ")}' for k in ks if sm for n in ('law leak', 'law gain')])
-            lw = [z for k in ks if sm for g, l1 in [law(k)] for z in (1 - l1, g)]
-            w.writerows([m, *(f'{d[k + "|" + n][m - 1]:.6f}' for k in ks for n in ('leak', 'gain', 'og')),
-                         *(f'{z[m - 1]:.6f}' for z in lw)] for m in j)
-    plot_laws()
-    print('saved', OUT)
-
-
-def plot_laws():
-    """extra in-band residual of the law over the per-mode optimum for all conditions, and the table of its parameters."""
-    import csv
-    import matplotlib.pyplot as plt
-    from matplotlib.ticker import FuncFormatter, FixedLocator, NullFormatter
-    fig, ax = S.fig_mm(170, 75, 1, 2, sharey=True)
-    rows = []
-    for a, par, vs in zip(ax, ('seeing', 'wind'), (CS, CW)):
-        for flux, col in zip(FLUXES, plt.cm.viridis(np.linspace(0, 0.9, 4))):
-            d = load(f'coeffs_nocut_{flux:g}')
-            e = [100 * (d[key(par, v)][LAW]['nm'] / d[key(par, v)]['opt'] - 1) for v in vs]
-            a.plot(vs, e, '-o', ms=3, color=col, label=f'{flux:g} e$^-$/ms/subap')
-            for v, x in zip(vs, e):
-                p = d[key(par, v)][LAW]['p']
-                rows.append([f'{flux:g}', par, f'{v:.4g}', f'{np.exp(p[0]):.4f}', f'{-p[1]:.4f}', f'{JL * np.exp(-p[2] / p[3]):.2f}', f'{p[3]:.4f}',
-                             f'{d[key(par, v)]["opt"]:.3f}', f'{d[key(par, v)][LAW]["nm"]:.3f}', f'{x:.2f}'])
-    ax[0].set(xlabel='Seeing [arcsec]', ylabel='Extra residual vs\nper-mode optimum [%]', ylim=(0, None))
-    ax[1].set(xlabel='Wind speed / nominal', xscale='log')
-    ax[1].xaxis.set_major_locator(FixedLocator((0.5, 0.7, 1, 1.4, 2)))
-    ax[1].xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'))
-    ax[1].xaxis.set_minor_formatter(NullFormatter())
-    ax[1].legend(loc='upper left')
-    fig.savefig(f'{OUT}/coeffs_laws.png')
-    fig.savefig(f'{OUT}/coeffs_laws.pdf')
-    plt.close(fig)
-    with open(f'{OUT}/coeffs_laws.csv', 'w') as fh:
-        w = csv.writer(fh)
-        w.writerow(['flux [e-/ms/subap]', 'parameter', 'value', 'g0', 'b', 'm1', 'p', 'per-mode residual [nm]', 'law residual [nm]', 'extra [%]'])
-        w.writerows(rows)
-
 
 def check():
     """OG files (range, file = diag(R . IM_PC), monotonic) and this module against eb_ekarus."""
@@ -668,7 +327,7 @@ def check():
     for rm in E.RMODS:
         R = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_40x40_350modes.fits', 1).astype(float)
         for s in (1.0, 1.5, 2.0):
-            for c in S.LEVELS:
+            for c in E.GRID_LEVELS[E.N]:
                 og = fits.getdata(E.og_file(rm, s, c)).astype(float)[:E.NMODES]
                 P = fits.getdata(E.pcim_file(rm, s, c)).astype(float)[:, :E.NMODES]
                 dev = np.abs(np.einsum('ij,ji->i', R, P) / og - 1).max()
@@ -708,10 +367,9 @@ def series(fr, par, q, fmax=None):
 
 
 def plot():
-    import csv
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, NullFormatter, FixedLocator
-    grid, rows = load('grid'), []
+    grid = load('grid')
     FR = {f: load(f'frozen_{f:g}') for f in FLUXES}
     RO = {f: load(f'reopt_{f:g}') for f in FLUXES}
     best = lambda f, k: min(grid[f'{f:g}|{k}'].items(), key=lambda a: a[1])
@@ -805,8 +463,8 @@ def plot():
 if __name__ == '__main__':
     init()
     stage, fl = sys.argv[1], [float(x) for x in sys.argv[2:]] or FLUXES
-    if stage in ('frozen', 'reopt', 'coeffs', 'smooth', 'laws', 'cuts', 'nocut'):
+    if stage in ('frozen', 'reopt'):
         for f_ in fl:
-            dict(frozen=run_frozen, reopt=run_reopt, coeffs=run_coeffs, smooth=run_smooth, laws=run_laws, cuts=run_cuts, nocut=run_nocut)[stage](f_)
+            dict(frozen=run_frozen, reopt=run_reopt)[stage](f_)
     else:
-        dict(check=check, shared=run_shared, grid=run_grid, plot=plot, plotcoeffs=plot_coeffs)[stage]()
+        dict(check=check, grid=run_grid, plot=plot)[stage]()
