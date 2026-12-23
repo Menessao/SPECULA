@@ -35,14 +35,14 @@ The law written out: `global_formulas.md`, `global_stab_formulas.md` (`formulas`
 The component curves are tables of 350 values (`family_pca_KIND.npz`), not formulas.
 Known feature: IIR2 pole 2 jumps at modes 16-22 at 20 m/s, 50-100 e- (the per-mode optimum does the same there).
 
-### Results (extra residual vs per-mode optimum, mean / worst of 36 conditions, OG tracked; 2026-12-22, OG calibration before levels.py)
+### Results (extra residual vs per-mode optimum, mean / worst of 36 conditions, OG tracked; 2026-12-23, OG of levels.py)
 | | leaky, margin | IIR2, margin | leaky, stability only | IIR2, stability only |
 |---|---|---|---|---|
-| polynomial law (`one_f`) | 3.88 / 9.7 % | 3.69 / 11.4 % | 1.26 / 3.2 % | 2.05 / 3.3 % |
-| family + PCA | 3.18 / 8.3 % | 2.47 / 7.3 % | 0.81 / 2.4 % | 1.35 / 2.0 % |
-| one family, each mode | 2.39 / 7.4 % | 2.04 / 6.1 % | 0.52 / 1.9 % | 1.25 / 1.9 % |
-Stability only: gain margin down to 1.07 (leaky) / 1.15 (IIR2), |RTF| peak up to 22 / 8. All laws checked stable on 819 conditions
-between the grid points (`check`).
+| polynomial law (`one_f`) | 3.94 / 9.3 % | 4.07 / 10.6 % | 1.55 / 5.2 % | 2.40 / 6.8 % |
+| family + PCA | 2.99 / 7.7 % | 2.75 / 6.6 % | 0.86 / 2.2 % | 1.50 / 2.8 % |
+| one family, each mode | 2.15 / 6.7 % | 2.07 / 5.5 % | 0.49 / 1.8 % | 1.33 / 2.2 % |
+Stability only: gain margin down to 1.08 (leaky) / 1.15 (IIR2), |RTF| peak up to 17.7 / 7.8. All laws checked stable on 819 conditions
+between the grid points (`check`); with the margin, the IIR2 PCA reaches |RTF| 3.08 (limit 3.00) at 12.5 m/s, 1.5", 52 e-, mode 32.
 
 ### Rebuilding (from `config/ekarus/controllers`; do it again after a new OG calibration)
 ```
