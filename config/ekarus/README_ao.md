@@ -28,6 +28,7 @@ variances). The per-mode variances `J` [nm^2] are kept because they add up over 
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
 | `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute`, `ekarus` |
 | `alias_nonlinear.py`, `aliasing_spectra.ipynb` | E2E reference of the aliasing spectra (frozen flow through the nonlinear pyramid); derivation and validation of the analytic ones |
+| `og_figures.py` | figures of the calibrated optical gains (levels of `levels.py`): OG vs mode for rMod 0-5 and seeings 1-2", PCA per rMod and over all rMods (to `controller_laws/og_40x40_*`) |
 | `controllers/` | controller optimisation: coefficient laws, sensitivity and model-error studies, reduced-input VAR (`controllers/CONTROLLER_LAWS.md`) |
 | `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms`, `budget` |
 | `wiener_bound.py`, `sd_model.py`, `README_sensitivity.md` | references (unchanged) |
