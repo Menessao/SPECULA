@@ -5,7 +5,7 @@ Leaky / IIR2 coefficient laws of EKARUS (see CONTROLLER_LAWS.md): conditions, lo
 usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python controller_laws.py run [WIND ...]   # per-mode optimum of both controllers, every condition of the winds (resumable: skips existing files)
   python controller_laws.py iir3 [WIND ...]  # IIR3 optimum of each mode added to the opt files (check: distance to Wiener)
-  python controller_laws.py fit KIND         # polynomial law, leaky | iir2
+  python controller_laws.py fit KIND         # polynomial law, leaky | iir2 | iir3 (iir3: MARGIN=none only, after iir3 and fit iir2)
   python controller_laws.py plot             # coefficients along the modes and the conditions, residuals, csv
   python controller_laws.py formulas         # the law written out: global_formulas.md
   python controller_laws.py check            # stability and margin on 819 conditions, residual at 6 conditions between the grid points
@@ -36,8 +36,11 @@ SEE, WIND, FLUX = (1.0, 1.5, 2.0), (10.0, 15.0, 20.0), (2.0, 10.0, 50.0, 100.0)
 RM, FS, D, AR = 0.0, 1400.0, bk.DEV64, np.arange(350)
 EXAMPLES = ((15.0, 1.5, 50.0), (20.0, 1.5, 50.0), (20.0, 1.5, 2.0), (10.0, 1.5, 100.0))
 COL = {10.0: '#86B6EF', 15.0: '#2A78D6', 20.0: '#0D366B'}                   # wind: one hue, light -> dark
-KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6'))
-LABEL = dict(leaky=('Gain', 'Leak'), iir2=('Gain $b_0$', 'Pole 1', 'Pole 2', 'Zeros, real part', 'Zeros, |imag. part|'))
+STAB = os.environ.get('MARGIN') == 'none'
+SUF = '_stab' if STAB else ''
+KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6')) + ((('iir3', 'IIR3', '#E8871E'),) if STAB else ())   # IIR3: stability only
+LABEL = dict(leaky=('Gain', 'Leak'), iir2=('Gain $b_0$', 'Pole 1', 'Pole 2', 'Zeros, real part', 'Zeros, |imag. part|'),
+             iir3=('Gain $b_0$', 'Pole pair, mean', 'Pole pair, product', 'Real pole', 'Zeros, real part', 'Zeros, |imag. part|', 'Real zero'))
 G_T = np.geomspace(0.02, 1.6, 80)                                           # leaky start table: gain, leak
 L_T = 1 - np.r_[np.geomspace(1e-5, 0.1, 40), np.linspace(0.12, 0.9999, 50)]
 
@@ -280,8 +283,9 @@ def run(*winds):
 
 # ------------------------------------------------------------------------------------------------ law parametrisation
 U = 2 * np.log(AR + 1) / np.log(350) - 1
-TOP = dict(leaky=(1.5, 1.0), iir2=(3.0, 1.0, 1.95, 1.0, 1.0))
-QS = dict(leaky=('gain', '1-leak'), iir2=('b0', '1-pole1', '1-pole2', 'Re(zero)', 'Im(zero)'))
+TOP = dict(leaky=(1.5, 1.0), iir2=(3.0, 1.0, 1.95, 1.0, 1.0), iir3=(3.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0))
+QS = dict(leaky=('gain', '1-leak'), iir2=('b0', '1-pole1', '1-pole2', 'Re(zero)', 'Im(zero)'),
+          iir3=('b0', '1-m', '(1-q)/(2(1-|m|))', '(1+p3)/2', 'Re(zero)', 'Im(zero)', '(1+z3)/2'))
 
 
 def basis(n):
@@ -290,11 +294,17 @@ def basis(n):
 
 
 def to_ba(kind, r):
-    """logits r (rows, quantity) of QS -> b, a. Every coefficient y = TOP / (1 + exp(-r)); IIR2: two real poles, a pair of complex zeros."""
+    """logits r (rows, quantity) of QS -> b, a. Every coefficient y = TOP / (1 + exp(-r)); IIR2: two real poles, a pair of complex zeros;
+    IIR3: a pole pair (mean m, product q: real or complex, always stable) and a real pole p3, a pair of complex zeros and a real zero z3."""
     y = T(TOP[kind]) * torch.sigmoid(r)
     o = torch.ones_like(y[:, 0])
     if kind == 'leaky':
         return y[:, :1], torch.stack([o, y[:, 1] - 1], -1)
+    if kind == 'iir3':
+        g, m, p3, zr, zi, z3 = y[:, 0], 1 - y[:, 1], 2 * y[:, 3] - 1, y[:, 4], y[:, 5], 2 * y[:, 6] - 1
+        q = 1 - 2 * (1 - m.abs()) * y[:, 2]                                          # stable pair: 2|m| - 1 < q < 1
+        cv = lambda x, r: torch.stack([x[:, 0], x[:, 1] - r * x[:, 0], x[:, 2] - r * x[:, 1], -r * x[:, 2]], -1)
+        return g[:, None] * cv(torch.stack([o, -2 * zr, zr ** 2 + zi ** 2], -1), z3), cv(torch.stack([o, -2 * m, q], -1), p3)
     g, p1, p2, zr, zi = y[:, 0], 1 - y[:, 1], 1 - y[:, 2], y[:, 3], y[:, 4]
     return g[:, None] * torch.stack([o, -2 * zr, zr ** 2 + zi ** 2], -1), torch.stack([o, -(p1 + p2), p1 * p2], -1)
 
@@ -307,18 +317,47 @@ def rts(x):
     return m, np.sign(d) * np.sqrt(np.abs(d))
 
 
+def split3(x, pole):
+    """cubic x0 + x1 z^-1 + x2 z^-2 + x3 z^-3 per row: (single real root r, mean and product of the other two). Single root: poles (pole),
+    the real root of least real part; zeros, the real root of least modulus."""
+    out = []
+    for row in x:
+        z = np.roots(row)
+        re = np.where(np.abs(z.imag) < 1e-9)[0]
+        i = re[np.argmin(z[re].real if pole else np.abs(z[re]))]
+        p = np.delete(z, i)
+        out.append((z[i].real, p.real.mean(), np.prod(p).real))
+    return np.array(out)
+
+
+def plotted3(y):
+    """IIR3 quantities y = TOP * sigmoid(logit) -> plotted: b0, pole pair mean and product, real pole, Re and |Im| of the zeros, real zero."""
+    m = 1 - y[..., 1]
+    return np.stack([y[..., 0], m, 1 - 2 * (1 - np.abs(m)) * y[..., 2], 2 * y[..., 3] - 1, y[..., 4], y[..., 5], 2 * y[..., 6] - 1], -1)
+
+
+def quant3(b, a):
+    (p3, m, q), (z3, zr, zq) = split3(a, True).T, split3(b / b[:, :1], False).T
+    return np.stack([b[:, 0], 1 - m, (1 - q) / (2 * np.maximum(1 - np.abs(m), 1e-6)), (1 + p3) / 2, zr, np.sqrt(np.maximum(zq - zr ** 2, 0)), (1 + z3) / 2], -1)
+
+
 def values(kind, b, a):
-    """plotted coefficients of any b, a (rows, coefficient): gain, leak / b0, pole 1, pole 2, Re and |Im| of the zeros."""
+    """plotted coefficients of any b, a (rows, coefficient): gain, leak / b0, pole 1, pole 2, Re and |Im| of the zeros / plotted3."""
     if kind == 'leaky':
         return np.stack([b[:, 0], -a[:, 1]], -1)
+    if kind == 'iir3':
+        return plotted3(quant3(b, a))
     (pm, ph), (zm, zh) = rts(a), rts(b)
     return np.stack([b[:, 0], pm + np.maximum(ph, 0), pm - np.maximum(ph, 0), zm, np.maximum(-zh, 0)], -1)
 
 
 def logits(kind, b, a):
     """inverse of to_ba (approximate where the optimum has complex poles or real zeros), clipped."""
-    y = values(kind, b, a)
-    y = np.c_[y[:, :1], 1 - y[:, 1:2]] if kind == 'leaky' else np.c_[y[:, :1], 1 - y[:, 1:3], y[:, 3:]]
+    if kind == 'iir3':
+        y = quant3(b, a)
+    else:
+        y = values(kind, b, a)
+        y = np.c_[y[:, :1], 1 - y[:, 1:2]] if kind == 'leaky' else np.c_[y[:, :1], 1 - y[:, 1:3], y[:, 3:]]
     y = np.clip(y / np.array(TOP[kind]), 1e-4, 1 - 1e-3)
     return np.log(y / (1 - y))
 
@@ -423,14 +462,12 @@ def spectra(c, kind, ctrls, modes=(5, 20, 100, 300), tag=''):
 
 
 # ------------------------------------------------------------------------------------------------ polynomial law (global)
-STAB = os.environ.get('MARGIN') == 'none'
-GM = dict(leaky=1.3, iir2=1.5)                                                    # gain margin >= GM, phase margin >= 13 / 19 deg
-SUF = '_stab' if STAB else ''
+GM = dict(leaky=1.3, iir2=1.5, iir3=1.5)                                                  # gain margin >= GM, phase margin >= 13 / 19 deg
 FEATS = dict(quad_f=((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, 2), (1, 0, 1)))    # powers of x_V, x_s, x_f
 FEATS['quad'] = FEATS['quad_f'] + ((2, 0, 0), (0, 2, 0), (1, 1, 0), (0, 1, 1))
 FEATS['one_f'] = ((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, 0, 2), (1, 0, 1))          # seeing and flux through one variable
 BETA = 0.65                                                                       # seeing x 2 acts like flux x 2^BETA (noise against turbulence)
-CHOICE = dict(leaky=(3, 'one_f'), iir2=(4, 'one_f'))                             # Chebyshev terms along the modes, features of the conditions
+CHOICE = dict(leaky=(3, 'one_f'), iir2=(4, 'one_f'), iir3=(4, 'one_f'))                             # Chebyshev terms along the modes, features of the conditions
 BETWEEN = [(v, s, f) for v in (10., 12.5, 15., 17.5, 20.) for s in (1., 2.) for f in (4.5, 14., 20., 27., 38., 70.)]   # margin only
 SUB = np.r_[0:30, 30:350:10]                                                      # modes of BETWEEN
 DENSE = [(v, s, f) for v in np.linspace(10, 20, 9) for s in np.linspace(1, 2, 7) for f in np.geomspace(2, 100, 13)]
@@ -530,6 +567,10 @@ def fit(kind):
     f, mg = np.array(cs)[:, 2], fname(kind).replace('_stab', '')
     starts = [T(np.linalg.lstsq(F * w[:, None], c0 * w[:, None], rcond=None)[0].reshape(-1, len(QS[kind]))) for w in (np.ones(len(cs)), np.where(f > 2, 1, 1e-2))]
     starts += [T(np.load(mg)['th'].reshape(-1, len(QS[kind])))] if STAB and os.path.exists(mg) else []
+    if kind == 'iir3':                                                              # the IIR2 law as an IIR3 (p3 = z3 = 0): never worse
+        b2, a2 = ctrl('iir2', cs)
+        c2 = np.array([np.linalg.lstsq(B, logits('iir3', np.c_[x, 0 * AR], np.c_[y, 0 * AR]), rcond=None)[0] for x, y in zip(b2, a2)]).reshape(len(cs), -1)
+        starts.append(T(np.linalg.lstsq(F, c2, rcond=None)[0].reshape(-1, len(QS[kind]))))
     best = None
     for x in starts:
         for _ in range(80):                                                         # unstable start: lower the gains
@@ -558,7 +599,8 @@ def plot():
     from matplotlib.ticker import NullLocator
     m, cs, FL = AR + 1, conds(), FLUX
     R, cl, G = {c: np.load(name(*c)) for c in cs}, {v: cell(v) for v in WIND}, {}
-    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.6), (0.4, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8)))
+    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.6), (0.4, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8)),
+              iir3=((0, 2.6), (-1.02, 1.02), (-1.02, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8), (-1.02, 1.02)))
     win = [Line2D([], [], color=COL[v], lw=2, label=f'$V_{{eff}}$ {v:g} m/s') for v in WIND]
     mg = '' if STAB else ', margin {:g}'
     for kind, _, _ in KIND:

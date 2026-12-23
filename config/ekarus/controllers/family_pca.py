@@ -28,10 +28,10 @@ T, D, AR = O.T, O.D, O.AR
 
 X = np.log(AR + 1)
 RHO = 300.0
-LAM = dict(leaky=1e-2, iir2=1e-3)                                                # coupling of the modes in trend
+LAM = dict(leaky=1e-2, iir2=1e-3, iir3=1e-3)                                                # coupling of the modes in trend
 MONO, ETA = 1.0, 0.01                                                           # weight of the reversed slope; pull to the trend of the conditions
-SIGN = dict(leaky=(0, 1), iir2=(0, 1, 1, -1, 0))                                 # 1: the logit may only grow with the mode, -1: only fall, 0: free
-PICK = dict(leaky=('quad_f', 2), iir2=('quad', 5))                              # features of the scores, components
+SIGN = dict(leaky=(0, 1), iir2=(0, 1, 1, -1, 0), iir3=(0, 0, 0, 0, 0, 0, 0))                                 # 1: the logit may only grow with the mode, -1: only fall, 0: free
+PICK = dict(leaky=('quad_f', 2), iir2=('quad', 5), iir3=('quad', 5))                              # features of the scores, components
 MDENSE = [(v, s, f) for v in np.linspace(10, 20, 9) for s in (1.0, 1.5, 2.0) for f in np.geomspace(2, 100, 9)]   # margin only
 MARG = [c for c in MDENSE if c[1] != 1.5]
 SUB = np.r_[0:30:2, 30:100:5, 100:350:20, 349]
@@ -317,6 +317,8 @@ def ba(kind, r):
 def coef(kind, r):
     """plotted coefficients of logits r."""
     y = np.array(O.TOP[kind]) / (1 + np.exp(-r))
+    if kind == 'iir3':
+        return O.plotted3(y)
     i = slice(1, 2) if kind == 'leaky' else slice(1, 3)
     y[..., i] = 1 - y[..., i]
     return y
@@ -329,7 +331,8 @@ def plot():
     R, cell, Rm, Jm = {c: np.load(O.name(*c)) for c in cs}, {v: O.cell(v) for v in O.WIND}, {}, {}
     ST = (('law', '--', 'polynomial law'), ('mode', ':', 'one family, each mode'), ('pca', '-', 'one family, PCA'))
     win = [Line2D([], [], color=O.COL[v], lw=2, label=f'$V_{{eff}}$ {v:g} m/s') for v in O.WIND]
-    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.6), (0.4, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8)))
+    YL = dict(leaky=((0, 1.0), (-0.02, 1.02)), iir2=((0, 2.6), (0.4, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8)),
+              iir3=((0, 2.6), (-1.02, 1.02), (-1.02, 1.02), (-1.02, 1.02), (-0.1, 1.0), (-0.02, 0.8), (-1.02, 1.02)))
     save = lambda fig, n: O.save(fig, f'family{O.SUF}_{n}')
     for kind, _, _ in O.KIND:
         r, lab, (feats, nk) = dict(law=O.law(kind, cs), mode=np.load(fname('', kind))['r'], pca=curves(kind, cs)), O.LABEL[kind], PICK[kind]
@@ -405,7 +408,7 @@ def plot():
                 x.plot(FL, [float(R[v, s, f][kind + '|rms_opt']) for f in FL] / wn, color=col, lw=0.8, alpha=0.5, label=f'{t}, optimum of each mode')
                 for k, ls, l in ST:
                     x.plot(FL, [Rm[kind, k, (v, s, f)] for f in FL] / wn, color=col, ls=ls, marker='o', ms=3, lw=1.5, label=f'{t}, {l}')
-            if all('iir3|rms_opt' in R[v, s, f] for f in FL):                # controller_laws.py iir3: check of a higher order
+            if all(k != 'iir3' for k, _, _ in O.KIND) and all('iir3|rms_opt' in R[v, s, f] for f in FL):    # controller_laws.py iir3: check of a higher order
                 x.plot(FL, [float(R[v, s, f]['iir3|rms_opt']) for f in FL] / wn, color='#E8871E', lw=1.5, marker='s', ms=3, label='IIR3, optimum of each mode')
             x.set(xscale='log', title=f'$V_{{eff}}$ {v:g} m/s, seeing {s:g}″')
             x.set_xticks(FL, [f'{f:g}' for f in FL])
@@ -417,6 +420,25 @@ def plot():
     fig.legend(*ax[0, 0].get_legend_handles_labels(), loc='outside lower center', ncol=3, fontsize=9)
     save(fig, 'residual')
     save(O.per_mode({c: {l: (ls, Jm['leaky', k, c], Jm['iir2', k, c]) for k, ls, l in ST if k != 'mode'} for c in O.EXAMPLES}, R), 'residual_per_mode')
+    fig, ax = S.fig_mm(230, 55 + 45 * len(O.KIND), len(O.KIND), len(O.EXAMPLES), sharex=True)       # where the loss is: cumulative over the modes
+    for i, (kind, t, col) in enumerate(O.KIND):
+        for j, c in enumerate(O.EXAMPLES):
+            x = ax[i, j]
+            for k, ls, l in ST:
+                d = Jm[kind, k, c] - R[c][kind + '|J_opt']
+                x.plot(m, np.cumsum(d), color=col, ls=ls, lw=1.3, label=f'{l}: {np.sqrt(Jm[kind, k, c].sum()) - np.sqrt(R[c][kind + "|J_opt"].sum()):+.2f} nm')
+            x.axhline(0, color='grey', lw=.6); O.logx(x); x.legend(fontsize=7.5, loc='upper left')
+            if i == 0:
+                x.set_title(f'$V_{{eff}}$ {c[0]:g} m/s, seeing {c[1]:g}″, {c[2]:g} e$^-$/ms/subap', fontsize=9)
+            if j == 0:
+                x.set_ylabel(f'{t}: cumulative extra\nresidual [nm$^2$]')
+            if i == len(O.KIND) - 1:
+                x.set_xlabel('KL mode')
+        for k, _, l in ST:
+            f = np.array([[np.sum((Jm[kind, k, c] - R[c][kind + '|J_opt'])[q]) for q in (slice(0, 20), slice(20, 100), slice(100, 350))] for c in cs])
+            print(f'{kind} {l}: share of the extra residual variance in modes 1-20 / 21-100 / 101-350 (mean of the 36 conditions):',
+                  ' / '.join(f'{100 * v:.0f} %' for v in (f / f.sum(1, keepdims=True)).mean(0)))
+    save(fig, 'loss_per_mode')
     with open(f'{O.OUT}/family{O.SUF}_summary.csv', 'w') as fh:
         w = csv.writer(fh)
         w.writerow(['V_eff [m/s]', 'seeing', 'flux [e-/ms/subap]', 'controller', 'wiener [nm]', 'optimum [nm]', *(f'{l} [nm]' for _, _, l in ST)])

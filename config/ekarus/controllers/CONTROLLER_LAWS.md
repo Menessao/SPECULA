@@ -47,7 +47,12 @@ between the grid points (`check`); with the margin, the IIR2 PCA reaches |RTF| 3
 ### IIR3 check (`controller_laws.py iir3`, optimum of each mode only, closed-loop stability only; 2026-12-23)
 Third pole and zero, poles anywhere inside the unit circle (reflection coefficients), started from the IIR2 optimum: never worse than IIR2 on any mode.
 Distance to Wiener over the 36 conditions: IIR2 4.5 % mean / 7.6 % worst, IIR3 3.2 % / 5.1 %: IIR3 closes 31 % of the gap (14-49 %), most at low flux
-and on the low modes (mode 5 at 20 m/s, 1.5", 50 e-: 1.24 -> 1.09 x Wiener). Drawn in `family*_residual` (orange). No IIR3 law fitted.
+and on the low modes (mode 5 at 20 m/s, 1.5", 50 e-: 1.24 -> 1.09 x Wiener). Drawn in `family*_residual` (orange).
+IIR3 laws, MARGIN=none only (KIND includes iir3 only then): one real pole + a pole pair (mean m in (-1, 1), product q with 2|m| - 1 < q < 1:
+real or complex, always stable), a complex zero pair + one real zero; the fit starts from the IIR2 law (p3 = z3 = 0). The optimum has two
+families (isolated pole negative and pair near 1, or the real pole near 0.92 and a complex pair of negative mean): the laws lose more against it.
+Gap to Wiener, mean (worst) of 36: IIR2 optimum 4.5 (7.6), law 7.0 (11.3), PCA 6.1 (9.4) %; IIR3 optimum 3.2 (5.1), law 5.9 (10.7), PCA 5.4 (7.2) %.
+`family_stab_loss_per_mode`: cumulative extra residual over the modes; ~2/3 of the loss of the family / PCA laws is above mode 100.
 
 ### Rebuilding (from `config/ekarus/controllers`; do it again after a new OG calibration)
 ```
