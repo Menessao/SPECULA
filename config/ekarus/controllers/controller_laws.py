@@ -3,14 +3,15 @@ Leaky / IIR2 coefficient laws of EKARUS (see CONTROLLER_LAWS.md): conditions, lo
 40x40 pyramid, 350 KL modes, rMod 0, 1400 Hz, delay 1 frame + 1 ms; loop model of sensitivity_ekarus.py. family_pca.py builds the PCA law on top.
 
 usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
-  python controller_laws.py run [WIND ...]   # per-mode optimum of both controllers, every condition of the winds (resumable)
+  python controller_laws.py run [WIND ...]   # per-mode optimum of both controllers, every condition of the winds (resumable: skips existing files)
+  python controller_laws.py iir3 [WIND ...]  # IIR3 optimum of each mode added to the opt files (check: distance to Wiener)
   python controller_laws.py fit KIND         # polynomial law, leaky | iir2
   python controller_laws.py plot             # coefficients along the modes and the conditions, residuals, csv
   python controller_laws.py formulas         # the law written out: global_formulas.md
   python controller_laws.py check            # stability and margin on 819 conditions, residual at 6 conditions between the grid points
 MARGIN=none in the environment: closed-loop stability only, no limit on |RTF| (files global_stab_*); otherwise |RTF| <= GM / (GM - 1).
 Results: results/ekarus/eb_ekarus/40x40_350modes/controller_laws/. opt_V*_s*_f*.npz: wiener (fixed point), W (per-mode Wiener at the IIR2 OG),
-KIND|b_opt, a_opt, J_opt (per mode), og, rms_opt (OG tracked).
+KIND|b_opt, a_opt, J_opt (per mode), og, rms_opt (OG tracked); KIND = leaky, iir2 and, after `iir3`, iir3.
 
 Per-mode optimum, closed-loop stability only, at the OG fixed point of the controller itself. Leaky: table of (gain, leak) then Newton.
 IIR2 (poles and zeros anywhere): multistart Newton (ao_control starts + the leaky optimum), then the best minima of the neighbouring modes as starts.
@@ -115,16 +116,25 @@ def leaky_modes(L):
 
 
 def any_ba(th):
-    """IIR2 with poles anywhere in the stability triangle: a2 = tanh, a1 = (1 + a2) tanh."""
-    a2 = torch.tanh(th[..., 3])
-    a1 = (1 + a2) * torch.tanh(th[..., 4])
-    return th[..., :3], torch.stack([torch.ones_like(a1), C.RHO * a1, C.RHO ** 2 * a2], -1)
+    """IIR of order n = (P - 1) / 2, poles anywhere inside the unit circle: th = (b_0..b_n, atanh k_n, ..., atanh k_1), k reflection
+    coefficients (step-up recursion; IIR2: a2 = k2, a1 = (1 + k2) k1)."""
+    n = (th.shape[-1] - 1) // 2
+    a = torch.ones_like(th[..., :1])
+    for m in range(1, n + 1):
+        k = torch.tanh(th[..., 2 * n + 1 - m])[..., None]
+        a = torch.cat([a, 0 * k], -1) + k * torch.cat([0 * k, a.flip(-1)], -1)
+    return th[..., :n + 1], a * C.RHO ** torch.arange(n + 1, device=th.device)
 
 
 def any_th(b, a):
-    t = lambda x: np.arctanh(np.clip(x, -1 + 1e-7, 1 - 1e-7))
-    a1, a2 = a[..., 1] / C.RHO, a[..., 2] / C.RHO ** 2
-    return np.concatenate([b, np.stack([t(a2), t(a1 / (1 + a2))], -1)], -1)
+    """inverse of any_ba (step-down recursion)."""
+    n = a.shape[-1] - 1
+    a, ks = a / C.RHO ** np.arange(n + 1), []
+    for m in range(n, 0, -1):
+        k = np.clip(a[..., m], -1 + 1e-7, 1 - 1e-7)
+        ks.append(np.arctanh(k))
+        a = (a[..., :m] - k[..., None] * a[..., m:0:-1]) / (1 - k[..., None] ** 2)
+    return np.concatenate([b, np.stack(ks, -1)], -1)
 
 
 def derivs(K, th, sel):
@@ -135,12 +145,13 @@ def derivs(K, th, sel):
     J = K.cost_F(c / (1 + c * K.Pd), sel) / K.W[sel]
     ok = K._cl_stable(b.detach(), a.detach()) & torch.isfinite(J.detach()) & (b.detach().sum(-1) > 0)
     g, = torch.autograd.grad(J.sum(), th, create_graph=True)
-    H = torch.stack([torch.autograd.grad(g[..., i].sum(), th, retain_graph=i < 4)[0] for i in range(5)], -1)
+    P = th.shape[-1]
+    H = torch.stack([torch.autograd.grad(g[..., i].sum(), th, retain_graph=i < P - 1)[0] for i in range(P)], -1)
     return torch.where(ok, J.detach(), torch.inf), torch.nan_to_num(g.detach()), torch.nan_to_num(0.5 * (H + H.mT).detach())
 
 
 def newton(K, th, sel, iters=50, tol=1e-9, chunk=3000):
-    """independent damped Newton of every element of th (n x 5) on the mode sel[i]; an element stops after two small steps."""
+    """independent damped Newton of every element of th (n x P) on the mode sel[i]; an element stops after two small steps."""
     sel, th = torch.as_tensor(sel, device=D), th.detach().clone()
     Jo = torch.empty(len(th), dtype=bk.F64, device=D)
     for idx in torch.arange(len(th), device=D).split(chunk):
@@ -166,11 +177,13 @@ def newton(K, th, sel, iters=50, tol=1e-9, chunk=3000):
 
 
 def iir2_modes(K, starts):
-    """best minimum of every mode from starts (n, 350, 5), then from the best minima of the modes 1, 2 and 6 away."""
+    """best minimum of every mode from starts (n, 350, P), then from the best minima of the modes 1, 2 and 6 away."""
+    P = starts.shape[-1]
+
     def best(th):
         n = len(th)
-        th, J = newton(K, th.reshape(-1, 5), np.tile(AR, n))
-        th, J = th.reshape(n, 350, 5), J.reshape(n, 350)
+        th, J = newton(K, th.reshape(-1, P), np.tile(AR, n))
+        th, J = th.reshape(n, 350, P), J.reshape(n, 350)
         i = torch.nan_to_num(J, nan=torch.inf).argmin(0)
         return th[i, T(AR).long()], J[i, T(AR).long()]
     th, J = best(starts)
@@ -214,6 +227,43 @@ def optimum(c, cl):
         out.update({f'{kind}|b_opt': b, f'{kind}|a_opt': a, f'{kind}|J_opt': J, f'{kind}|og': og,
                     f'{kind}|rms_opt': np.sqrt(Q.frozen(cl, C.Controller(kind, b, a, AR), s, f))})
     return out
+
+
+def iir3(c, cl, d):
+    """IIR3 optimum of each mode at its own OG fixed point: starts from the IIR2 optimum (b3 = k3 = 0, the same controller) and with k3 = +-0.3, +-0.7."""
+    v, s, f = c
+    st = any_th(np.c_[d['iir2|b_opt'], 0 * AR], np.c_[d['iir2|a_opt'], 0 * AR])
+    st = np.stack([st] + [np.c_[st[:, :4], np.full(350, np.arctanh(k)), st[:, 5:]] for k in (-0.7, -0.3, 0.3, 0.7)])
+    r2, th = float(d['iir2|J_opt'].sum()), None
+    for it in range(15):
+        og = Q.og_of(RM, s, r2)
+        L = cl.loop(s, f, og)
+        K = Cond(L)
+        K.W = T(L.bound('siso')['J'])
+        th = iir2_modes(K, T(st)) if th is None else newton(K, th, AR)[0]
+        b, a = (bk.n(x) for x in any_ba(th))
+        J = L.cost(C.Controller('iir3', b, a, AR))
+        assert np.isfinite(J).all(), 'iir3: unstable optimum'
+        old, r2 = r2, float(J.sum())
+        if abs(r2 / old - 1) < 1e-4:
+            break
+    else:
+        print('  OG fixed point not converged iir3', c)
+    return {'iir3|b_opt': b, 'iir3|a_opt': a, 'iir3|J_opt': J, 'iir3|og': og, 'iir3|rms_opt': np.sqrt(Q.frozen(cl, C.Controller('iir3', b, a, AR), s, f))}
+
+
+def run3(*winds):
+    """IIR3 optimum added to the opt files (check of how much closer to Wiener a third pole and zero gets)."""
+    for v in winds or WIND:
+        cl = None
+        for c in [c for c in conds() if c[0] == v and 'iir3|rms_opt' not in np.load(name(*c))]:
+            cl, t0 = cl or cell(v), time.time()
+            d = dict(np.load(name(*c)))
+            d.update(iir3(c, cl, d))
+            np.savez(name(*c), **d)
+            print(*c, f'Wiener {np.sqrt(d["wiener"]):.2f}, IIR2 {d["iir2|rms_opt"]:.2f}, IIR3 {d["iir3|rms_opt"]:.2f} nm, {time.time() - t0:.0f} s', flush=True)
+        del cl
+        torch.cuda.empty_cache()
 
 
 def run(*winds):
@@ -618,5 +668,5 @@ def check(law_ba=None, label='law'):
 
 if __name__ == '__main__':
     init()
-    f = dict(run=run, fit=fit, plot=plot, formulas=formulas, check=check)[sys.argv[1]]
-    f(*[float(x) for x in sys.argv[2:]] if f is run else sys.argv[2:])
+    f = dict(run=run, iir3=run3, fit=fit, plot=plot, formulas=formulas, check=check)[sys.argv[1]]
+    f(*[float(x) for x in sys.argv[2:]] if f in (run, run3) else sys.argv[2:])

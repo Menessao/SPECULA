@@ -44,11 +44,17 @@ Known feature: IIR2 pole 2 jumps at modes 16-22 at 20 m/s, 50-100 e- (the per-mo
 Stability only: gain margin down to 1.08 (leaky) / 1.15 (IIR2), |RTF| peak up to 17.7 / 7.8. All laws checked stable on 819 conditions
 between the grid points (`check`); with the margin, the IIR2 PCA reaches |RTF| 3.08 (limit 3.00) at 12.5 m/s, 1.5", 52 e-, mode 32.
 
+### IIR3 check (`controller_laws.py iir3`, optimum of each mode only, closed-loop stability only; 2026-12-23)
+Third pole and zero, poles anywhere inside the unit circle (reflection coefficients), started from the IIR2 optimum: never worse than IIR2 on any mode.
+Distance to Wiener over the 36 conditions: IIR2 4.5 % mean / 7.6 % worst, IIR3 3.2 % / 5.1 %: IIR3 closes 31 % of the gap (14-49 %), most at low flux
+and on the low modes (mode 5 at 20 m/s, 1.5", 50 e-: 1.24 -> 1.09 x Wiener). Drawn in `family*_residual` (orange). No IIR3 law fitted.
+
 ### Rebuilding (from `config/ekarus/controllers`; do it again after a new OG calibration)
 ```
 python controller_laws.py run 10 & python controller_laws.py run 15 & python controller_laws.py run 20    # ~6 min per wind (one per GPU)
 python controller_laws.py fit leaky; python controller_laws.py fit iir2                                    # then the same with MARGIN=none
 python family_pca.py trend KIND; python family_pca.py spikes KIND; python family_pca.py pca KIND            # KIND = leaky, iir2; both margins
+python controller_laws.py iir3 10 15 20   # optional check, ~15 s per condition
 python controller_laws.py plot / formulas / check;  python family_pca.py plot / check / spectra             # both margins
 ```
 

@@ -405,6 +405,8 @@ def plot():
                 x.plot(FL, [float(R[v, s, f][kind + '|rms_opt']) for f in FL] / wn, color=col, lw=0.8, alpha=0.5, label=f'{t}, optimum of each mode')
                 for k, ls, l in ST:
                     x.plot(FL, [Rm[kind, k, (v, s, f)] for f in FL] / wn, color=col, ls=ls, marker='o', ms=3, lw=1.5, label=f'{t}, {l}')
+            if all('iir3|rms_opt' in R[v, s, f] for f in FL):                # controller_laws.py iir3: check of a higher order
+                x.plot(FL, [float(R[v, s, f]['iir3|rms_opt']) for f in FL] / wn, color='#E8871E', lw=1.5, marker='s', ms=3, label='IIR3, optimum of each mode')
             x.set(xscale='log', title=f'$V_{{eff}}$ {v:g} m/s, seeing {s:g}″')
             x.set_xticks(FL, [f'{f:g}' for f in FL])
             x.xaxis.set_minor_locator(NullLocator())
