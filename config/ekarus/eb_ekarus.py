@@ -30,7 +30,8 @@ Model (= saeb_figures.py, the SAEB deck):
   flux like rMod and fs: 'em600' (gain 600: RON 0.4 e-, excess noise F^2 = 2 on the photon-noise variance) or 'g1'
   (gain 1: RON 80 e-, no excess noise; not designed where its noise is larger on every mode: exact, the optimal residual
   cannot be smaller).
-- aliasing: calibrated power per mode (SPECULA, that rMod and seeing) x spectral shape of the linear pyramid model.
+- aliasing: calibrated power per mode (SPECULA, that rMod and seeing) x spectral shape of the linear pyramid model,
+  divided once by the OG of the perfect-correction level (the condition of that calibration), not by the loop OG.
 - optical gains: fixed point residual <-> OG between the 4 calibrated correction levels (ln OG linear in residual);
   og_extrap = 'below' / 'above' when the loop residual is outside the calibrated range ('above' is the doubtful one:
   OG extrapolated to a larger residual than any calibration; 'below' extrapolates towards the diffraction limit).
@@ -52,6 +53,7 @@ from functools import lru_cache
 import numpy as np
 import torch
 from astropy.io import fits
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import ao_spectra as A
 import ao_control as C
 import saeb_figures as S
@@ -111,7 +113,7 @@ def spectra(rm):
     f = f'{ROOT}/spectra/spectra_{N}_{NMODES}modes_rmod{rm:.1f}.fits'
     if not os.path.exists(f):
         os.makedirs(os.path.dirname(f), exist_ok=True)
-        A.ekarus(N, rm, S.SEE, n_modes=NMODES, n_block=1).save(f)
+        EK.ekarus(N, rm, S.SEE, n_modes=NMODES, n_block=1).save(f)
     return A.ModalSpectra.load(f)
 
 
@@ -203,8 +205,16 @@ def fitting(s):
     return float(np.load(f)[NMODES - 1]) * (s / S.SEE) ** (5 / 3)
 
 
+def og_perfect(rm, s):
+    """OG with every controlled mode perfectly removed = the condition of the aliasing calibration: the calibrated
+    aliasing / og_perfect^2 is the true (phase) aliasing, the same for every loop residual (check_alias_og.py, 2026-12-24)."""
+    x, og = og_table(rm, s)
+    assert x[0] == 0, 'the perfect-correction level is missing from levels.GRID_LEVELS'
+    return og[0]
+
+
 def loop(rm, s, fs, og, noise, **kw):
-    return C.Loop(spectra(rm), fs, delay(fs), alias_var=alias_var(rm, s), og=og, noise=noise,
+    return C.Loop(spectra(rm), fs, delay(fs), alias_var=alias_var(rm, s), alias_og=og_perfect(rm, s), og=og, noise=noise,
                   r0=A.r0_from_seeing(s), **kw)
 
 
@@ -225,7 +235,7 @@ def design(rm, s, fs, flux, kind, cam, r2=None, max_it=25):
             J = Jb * np.exp(np.interp(np.log(np.arange(NMODES) + 1), np.log(SUBM + 1), np.log(ratio)))
         new = float(J.sum())
         del L
-        if abs(new / r2 - 1) < 1e-3:
+        if abs(new - r2) < 1e-3 * r2:                        # r2 = 0 at the start (perfect level)
             break
         r2 = new
     torch.cuda.empty_cache()
@@ -250,6 +260,17 @@ def _save(kind, s, store):
     f = _file(kind, s)
     json.dump(store, open(f + '.tmp', 'w'), indent=0)
     os.replace(f + '.tmp', f)
+
+
+MODEL = 'alias / og_perfect^2, perfect OG level (2026-12-24)'
+
+
+def _check_model(kind, s, store):
+    """the cached designs must come from the same model: never mix them with the results of an older one."""
+    if store['evals'] and store.get('model') != MODEL:
+        raise SystemExit(f'{_file(kind, s)}: computed with an older model ({store.get("model", "alias / og_loop^2")}); '
+                         f'move or delete the results of {OUT} before running the search again')
+    store['model'] = MODEL
 
 
 def evaluate(kind, s, a, b, x, store):
@@ -306,6 +327,7 @@ def run_search(kind, s):
     """Best (rMod, fs, EMCCD setting) per flux. Wiener: full grid (cheap). Leaky / IIR2: local search from the Wiener
     optimum: the 4 neighbours (one step in rMod or fs) are evaluated, move to the best one while it improves."""
     store = _load(kind, s)
+    _check_model(kind, s, store)
     if kind == 'wiener':
         for x in FLUX[::-1]:
             T = np.array([[evaluate(kind, s, a, b, x, store)[0] for b in range(len(FSS))] for a in range(len(RMODS))])
@@ -367,6 +389,7 @@ def run_best(kind, s):
     """exact run at each optimum of the search; redone if the optimum moved (e.g. after extending the grid)."""
     _wiener_evals.cache_clear()
     store = _load(kind, s)
+    _check_model(kind, s, store)
     for x in FLUX[::-1]:
         p, f = store['best'][f'{x:.4g}'], _best_file(kind, s, x)
         rm, fs, cam = p['rmod'], p['fs'], p['cam']

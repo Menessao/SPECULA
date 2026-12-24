@@ -5,6 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import _backend as bk
 import ao_spectra as A
+import ekarus_setup as EK                    # ekarus reference products
 from ao_control import Loop
 
 
@@ -44,7 +45,7 @@ def test_conan_plantet_noll():
 
 
 def test_loop_variations():
-    sp = A.ekarus(n_modes=10, n_block=0, verbose=False)
+    sp = EK.ekarus(n_modes=10, n_block=0, verbose=False)
     loop = lambda s, **kw: Loop(s, 1000.0, 2.0, noise=1e-2, n_freq=2 ** 13, **kw)
     v = np.array(sp.params['atm']['v'])
     rel = lambda L1, L2: max(float(((L1.Sp - L2.Sp).abs() / L2.Sp).max()), float(((L1.Xi - L2.Xi).abs().amax(1) / L2.Xi.abs().amax(1)).max()))

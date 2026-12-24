@@ -14,6 +14,7 @@ pyr_im_calibrator:
   nmodes:    350                         # Number of modes to calibrate
   im_tag:    'pyr3.0_s2.0_pcim_temp'            # Output IM filename
   overwrite: true                         # Overwrite existing files
+  compute_single_im: false                # no per-mode IM copies every frame (out_single_im unused): ~4x faster
   inputs:
     in_slopes:   'pyr_slopes.out_slopes'      # WFS slopes input
     in_commands: 'pushpull.output'        # Push-pull commands

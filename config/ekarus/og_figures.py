@@ -5,7 +5,8 @@
 Writes to E.OUT/controller_laws/:
 - og_40x40_rmods:   OG vs mode, one row per rMod 0-5, one column per seeing 1/1.5/2", one curve per level;
 - og_40x40_pca:     PCA per rMod over its 21 curves (7 levels x 3 seeings): eigenvalues, mean + 2 components;
-- og_40x40_pca_all: PCA over all 126 curves (6 rMods): eigenvalues, mean + 3 components, reconstruction errors printed.
+- og_40x40_pca_all: PCA over all 126 curves (6 rMods): eigenvalues, mean + 3 components, reconstruction errors printed;
+- og_40x40_vs_residual: OG vs mode at seeing 1.5", one panel per rMod, curves coloured by in-band residual.
 Components are drawn times their rms score, i.e. at their typical amplitude.
 """
 import numpy as np
@@ -80,3 +81,18 @@ ax[0].set_title('eigenvalues'); ax[1].set_title('mean and first 3 principal comp
 ax[0].set_xlabel('component'); ax[1].set_xlabel('KL mode')
 fig.suptitle('PCA of the optical gains over rMod 0-5, 7 levels, 3 seeings (126 curves), 40x40, 350 modes')
 save(fig, 'og_40x40_pca_all')
+
+fig, ax = plt.subplots(2, 3, figsize=(15, 8.4), sharex=True, sharey=True)
+r15 = [np.sqrt(tab[rm][SE.index(1.5)][0]) for rm in RM]
+norm = matplotlib.colors.LogNorm(min(r.min() for r in r15), max(r.max() for r in r15))
+for a, rm, r in zip(ax.flat, RM, r15):
+    for rk, o in zip(r, tab[rm][SE.index(1.5)][1]):
+        a.plot(m, o, color=plt.cm.viridis(norm(rk)), lw=1)
+    a.set_xscale('log'); a.set_ylim(0, 1); a.grid(alpha=.3, which='both'); a.set_title(f'rMod {rm:.0f}')
+for a in ax[-1]: a.set_xlabel('KL mode')
+for a in ax[:, 0]: a.set_ylabel('optical gain')
+fig.suptitle('Optical gain vs mode, one curve per level (colour: in-band residual), seeing 1.5″, pyramid 40x40, 350 modes')
+fig.tight_layout(rect=(0, 0, .93, 1))
+fig.colorbar(matplotlib.cm.ScalarMappable(norm, 'viridis'), cax=fig.add_axes((.94, .1, .012, .8)), label='in-band residual [nm]')
+f = f'{E.OUT}/controller_laws/og_40x40_vs_residual'
+fig.savefig(f + '.png', dpi=100); fig.savefig(f + '.pdf'); plt.close(fig)

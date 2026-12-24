@@ -1,38 +1,44 @@
-# Predictive-control studies of the ekarus pyramid loop: `ao_spectra.py`, `ao_control.py`
+# Semi-analytical error budget of a pyramid loop (shared): `ao_spectra.py`, `ao_control.py`
+
+Instrument-free modules shared by the instrument folders: `config/ekarus` (`ekarus_setup.py`: paths, basis, `ekarus()`,
+`budget()`) and `config/lbt_eb` (`lbt_setup.py`). An instrument script imports its setup module first, which puts this
+folder on `sys.path`. Examples and validation numbers below are on the ekarus case.
 
 ## A study in a few lines
 ```python
+import ekarus_setup as EK                 # from config/ekarus: puts config/saeb_core on the path
 import ao_spectra as A, ao_control as C
-sp = A.ekarus(n_sub=40, rmod=2.0, seeing=1.5, n_block=200)   # nominal spectra, 350 KL modes, 200 x 200 block
+sp = EK.ekarus(n_sub=40, rmod=2.0, seeing=1.5, n_block=200)   # nominal spectra, 350 KL modes, 200 x 200 block
 sp.save('spectra.fits')                                      # A.ModalSpectra.load(...) later
-loop = C.Loop(sp, fs=1000, delay=2, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5))
+loop = C.Loop(sp, fs=1000, delay=2, flux=100, ron=0.16, **EK.budget(40, 2.0, 1.5))
 b = loop.bound('siso')                     # b['rms']: per-mode residual [nm], b['total']: total [nm rms]
 m = loop.bound('mixed', 200)               # MIMO on the first 200 modes + SISO on the rest
 iir2 = loop.optimize('iir2')               # one feedback IIR2 per mode, each on its own cost (batched)
 var2 = loop.optimize_fir('var', 2)         # VAR(2) on the POL measurements of the first 200 modes
 print(b['total'], m['total'], iir2.total, var2.total)                          # nm rms
-J = C.Loop(sp, 1000, 2, wind_scale=1.5, flux=100, ron=0.16, **C.budget(40, 2.0, 1.5)).cost(iir2, gain=0.8)
+J = C.Loop(sp, 1000, 2, wind_scale=1.5, flux=100, ron=0.16, **EK.budget(40, 2.0, 1.5)).cost(iir2, gain=0.8)
 print(C.rms(J))                            # cost() returns per-mode variances [nm^2]; C.rms -> total nm
 sp2 = sp.regenerate(beta=3.5)              # spatial changes need new spectra
-res = C.sweep(sp, kinds=('leaky', 'iir2'), loop_kw=dict(fs=1000, **C.budget(40, 2.0, 1.5)),
+res = C.sweep(sp, kinds=('leaky', 'iir2'), loop_kw=dict(fs=1000, **EK.budget(40, 2.0, 1.5)),
               flux=[10, 100], wind_scale=[0.7, 1, 1.5])
 ```
 Residuals are reported in nm rms: `rms` per mode and `total` (square root of the sum of the per-mode
 variances). The per-mode variances `J` [nm^2] are kept because they add up over modes.
-`turbulence_spectra.ipynb` is the validation and plotting front-end.
+`config/ekarus/turbulence_spectra.ipynb` is the validation and plotting front-end.
 
 ## Files
 | File | Content |
 |---|---|
 | `_backend.py` | the only place where the device is chosen (torch; GPU if present, else CPU). `AO_DEVICE`, `AO_DEV64` |
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
-| `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute`, `ekarus` |
-| `alias_nonlinear.py`, `aliasing_spectra.ipynb` | E2E reference of the aliasing spectra (frozen flow through the nonlinear pyramid); derivation and validation of the analytic ones |
-| `og_figures.py` | figures of the calibrated optical gains (levels of `levels.py`): OG vs mode for rMod 0-5 and seeings 1-2", PCA per rMod and over all rMods (to `controller_laws/og_40x40_*`) |
-| `controllers/` | controller optimisation: coefficient laws, sensitivity and model-error studies, reduced-input VAR (`controllers/CONTROLLER_LAWS.md`) |
-| `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms`, `budget` |
-| `wiener_bound.py`, `sd_model.py`, `README_sensitivity.md` | references (unchanged) |
-| `tests/` | validation: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
+| `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute` (atm, pyramid and basis always given) |
+| `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms` |
+| `wiener_bound.py`, `sd_model.py` | references (unchanged) |
+| `tests/` | validation on the ekarus products: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
+
+In `config/ekarus` (instrument-specific): `ekarus_setup.py` (`ekarus()`, `budget()`, `load_basis()`, `ROOT`, `YML`),
+`alias_nonlinear.py` and `aliasing_spectra.ipynb` (E2E reference of the aliasing spectra), `og_figures.py`, `controllers/`,
+`eb_ekarus.py`, the SAEB deck scripts.
 
 ## Conventions
 - OPD in nm; KL modes 1 nm rms each (coefficient = pupil mean of map x phase); r0 at 500 nm along the line of

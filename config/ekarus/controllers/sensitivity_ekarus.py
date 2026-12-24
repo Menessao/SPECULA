@@ -38,6 +38,7 @@ sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 import torch
 from astropy.io import fits
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 import ao_control as C
@@ -120,6 +121,13 @@ def og_table(rm, s):
     return x, sum(a * b for a, b in zip(w, L))
 
 
+def og_perfect(rm, s):
+    """OG of the aliasing calibration (perfect correction), as eb_ekarus.og_perfect"""
+    x, L = og_table(rm, s)
+    assert x[0] == 0
+    return np.exp(L[0])
+
+
 def og_of(rm, s, r2):
     x, L = og_table(rm, s)
     return np.exp(lin(r2, x, L))
@@ -138,12 +146,12 @@ class Cell:
         self.rm, self.fs, self.r0 = rm, fs, sp.r0
 
     def loop(self, s, flux, og, g=1.0, modes=None):
-        """og: OG(residual) (refers the aliasing calibration to phase); g og: true OG (noise)."""
+        """og: OG(residual); g og: true OG (noise); the aliasing calibration is referred to phase by og_perfect."""
         kr = (A.r0_from_seeing(s) / self.r0) ** (-5 / 3)
         t = lambda x: bk.t(x, bk.F64, bk.DEV64)[:, None]
         new = copy.copy(self.L)
         m = slice(None) if modes is None else bk.t(np.asarray(modes), dev=bk.DEV64)
-        new.Sp = (kr * self.L.Sp[m] + t(alias_var(self.rm, s) / og ** 2)[m] * self.Aa[m]
+        new.Sp = (kr * self.L.Sp[m] + t(alias_var(self.rm, s) / og_perfect(self.rm, s) ** 2)[m] * self.Aa[m]
                   + t(noise(self.rm, s, flux, self.fs) / (g * og) ** 2)[m])
         new.Xi, new.var_phi = kr * self.L.Xi[m], kr * self.L.var_phi[m]
         if modes is not None:
@@ -157,7 +165,7 @@ def fixed_point(f, r2, tol=1e-5, n=200):
         new = f(r2)
         if not np.isfinite(new) or new > 1e9:
             return np.inf
-        if abs(new / r2 - 1) < tol:
+        if abs(new - r2) < tol * r2:
             return new
         r2 = new
     return np.nan

@@ -1,0 +1,51 @@
+# E2E aliasing time series (temporal spectrum check of the model aliasing shape)
+# ===============================================================================
+# Frozen-flow 9-layer atmosphere of the main yml; at every step the first N KL modes of the current turbulence are
+# removed exactly (piston-blind projection, no delay), the pyramid sees only the uncorrected phase, noise off.
+# rec . slopes (rec of the N modes) is the measured aliasing of each controlled mode, sampled at 1 / time_step.
+# usage (config/lbt_eb): specula lbt_main_dx.yml e2e_alias_psd.yml <overrides: dm.nmodes, pyr.mod_amp, store_dir>
+
+main_override:
+  total_time: 8.0                             # < 8192 px screens x pitch / 40 m/s: no wrap of the fastest layer
+
+prop_override:
+  inputs:                                     # an override replaces the whole inputs block: keep the atmosphere
+    atmo_layer_list: ['atmo.layer_list']
+    common_layer_list: ['pupilstop']          # turbulence only (no closed-loop DM)
+
+turb_modes:
+  class: 'ModalAnalysis'
+  ifunc_inv_object: 'lbt_kl_inv_np'           # piston-blind (the LBT KL modes carry piston)
+  inputs:
+    in_ef: 'prop.out_source_ngs_ef'
+  outputs: ['out_modes']
+
+dm_override:
+  nmodes: 600                                 # corrected modes N
+  inputs:
+    in_command: 'turb_modes.out_modes'
+  outputs: ['out_layer']
+
+turb_pc:
+  class: 'ElectricFieldCombinator'
+  inputs:
+    in_ef1: 'prop.out_source_ngs_ef'          # turbulence
+    in_ef2: 'dm.out_layer'                    # minus its first N modes (same step)
+  outputs: ['out_ef']
+
+pyr_override:
+  inputs:
+    in_ef: 'turb_pc.out_ef'
+
+ocam_override:
+  photon_noise:   false
+  readout_noise:  false
+  excess_noise:   false
+
+data_store_override:
+  store_dir: '/raid1/mmenessini/results/lbt/eb_lbt/dx/e2e_alias_psd'
+  create_tn: false
+  inputs:
+    input_list: ['pyr_signals-pyr_slopes.out_slopes']
+
+remove: ['filter', 'pyr_modalrec', 'psf', 'true_res', 'dm_modes', 'atmo_modes']

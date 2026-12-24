@@ -1,0 +1,36 @@
+# this is the block that generates the pupil geometry file used by the Pyramid WFS
+# as a function of a single frame of the Pyramid WFS
+pyr_pupdata:
+  class: 'PyrPupdataCalibrator'
+  thr1: 0.1
+  thr2: 0.05
+  display_debug: false
+  slopes_from_intensity: false
+  output_tag:        'pyr_pupdata_40x40_scratch'
+  overwrite: true
+  inputs:
+    in_pixels: 'ocam.out_pixels'      # binned CCD frame (ocam.binning)
+
+pyr_override:
+  mod_amp:           20.0   # Modulation radius (in lambda/D units)
+  inputs:
+    in_ef: 'prop.out_source_ngs_ef'
+
+main_override:
+  total_time:  0.001
+
+ocam_override:
+  dt: 0.001
+  photon_noise: false
+  readout_noise: false
+  excess_noise: false
+
+# data_store_override:
+#   create_tn: false
+#   inputs:
+#     input_list: ['frame-ocam.out_pixels']
+
+# Remove unnecessary components to avoid issues and speed up the calibration
+remove: ['atmo', 'seeing', 'wind_direction', 'wind_speed', 'pyr_slopes', 'dm',
+         'filter', 'dm_modes', 'true_res', 'atmo_modes', 'data_store', 
+            'psf', 'pyr_modalrec']

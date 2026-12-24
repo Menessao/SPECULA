@@ -13,6 +13,7 @@ import json
 import subprocess
 import numpy as np
 from astropy.io import fits
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 
 OUT = '/raid1/mmenessini/results/ekarus/saeb/e2e'
 CALIB = '/raid1/mmenessini/calibration/ekarus'

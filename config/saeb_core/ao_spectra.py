@@ -27,9 +27,6 @@ from scipy.special import j1
 import _backend as bk
 from pyramid import Pyramid
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = '/raid1/mmenessini/calibration/ekarus'
-YML = os.path.join(HERE, 'ekarus_main.yml')
 # von Karman constant (exact: 0.0229 = Gamma(11/6)^2 / (2 pi^(11/3)) (24/5 Gamma(6/5))^(5/6)), x nm^2 / rad^2
 NM500 = (500.0 / (2 * np.pi)) ** 2 * 0.022895587
 
@@ -40,7 +37,7 @@ def r0_from_seeing(seeing, lam=500e-9):
     return 0.98 * lam / np.radians(seeing / 3600)
 
 
-def atmosphere(src=YML, seeing=None, **changes):
+def atmosphere(src, seeing=None, **changes):
     """Plain-dict atmosphere: r0 [m, 500 nm, LOS], L0, D, and per layer frac, h [m, LOS], v [m/s],
     theta [deg], beta, L0l. src: SPECULA yml (heights at zenith -> LOS with the airmass) or dict."""
     if isinstance(src, dict):
@@ -68,11 +65,9 @@ def atmosphere(src=YML, seeing=None, **changes):
     return a
 
 
-def load_basis(basis=None):
-    """Modes (n, n_valid) [1 rms] and pupil mask. basis: dict(root, ifunc, m2c) of SPECULA products
-    (default: ekarus dm468_160pix), (modes, mask) arrays, or a FITS file (HDU1 modes, HDU2 mask)."""
-    if basis is None:
-        basis = dict(root=ROOT, ifunc='dm468_160pix_ifunc', m2c='dm468_160pix_m2c')
+def load_basis(basis):
+    """Modes (n, n_valid) [1 rms] and pupil mask. basis: dict(root, ifunc, m2c) of SPECULA products,
+    (modes, mask) arrays, or a FITS file (HDU1 modes, HDU2 mask)."""
     if isinstance(basis, dict):
         fi = os.path.join(basis['root'], 'ifunc', basis['ifunc'] + '.fits')
         IF, mask = fits.getdata(fi, 1), fits.getdata(fi, 2).astype(bool)
@@ -97,6 +92,18 @@ def resample(modes, mask, n):
     g -= g.mean(1, keepdims=True)
     q, _ = np.linalg.qr(g.T)
     return q.T * np.sqrt(m2.sum()) * np.sign(np.sum(q.T * g, 1, keepdims=True)), m2
+
+
+def remove_piston(modes, tol=1e-6):
+    """Pupil mean removed from the modes, re-orthonormalised (1 rms), when any |mean| > tol (unchanged otherwise).
+    A basis with piston (e.g. KL modes from measured influence functions on an obstructed pupil, LBT: up to 0.011 rms)
+    makes the model count the unseen turbulent piston (microns on 8 m) as aliasing of those modes (m = 0 modes)."""
+    p = modes.mean(1, keepdims=True)
+    if np.abs(p).max() <= tol:
+        return modes
+    g = modes - p
+    q, _ = np.linalg.qr(g.T)
+    return q.T * np.sqrt(modes.shape[1]) * np.sign(np.sum(q.T * g, 1, keepdims=True))
 
 
 # ============================================================================ turbulence
@@ -403,21 +410,23 @@ def wfs_maps(py, modes, mask, M, lam_nm, scint=False):
 
 def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=False,
             pad=8, pad_block=6, dnu_block=0.2, verbose=True):
-    """Nominal modal spectra. atm: atmosphere() dict (default ekarus_main.yml); pyramid: dict(yml,
-    overrides, pupdata) for Pyramid.from_specula; basis: see load_basis; n_modes M; n_block K (0 =
+    """Nominal modal spectra. atm: atmosphere() dict or yml path; pyramid: dict(yml,
+    overrides, pupdata[, binning]) for Pyramid.from_specula; basis: see load_basis; n_modes M; n_block K (0 =
     none); scint: weak scintillation (Rytov) at the WFS wavelength; pad / pad_block: FT oversampling
     for per-mode / block; dnu_block: block frequency step [Hz] (convergence test in README: the MIMO
     bound is within ~2 % for <= 0.4 Hz, 7 % off at 3.4 Hz; memory 24 K^2 nu_max / dnu_block bytes)."""
     t0 = time.time()
-    atm = atmosphere(atm or YML)
-    pyramid = pyramid or dict(yml=YML, overrides={}, pupdata=None)
+    assert atm is not None and pyramid is not None and basis is not None, 'atm, pyramid and basis are required'
+    atm = atmosphere(atm)
     K = min(n_modes, n_block)
     params = dict(atm=atm, pyramid=pyramid, basis=basis if not isinstance(basis, (tuple, list)) else 'arrays',
                   n_modes=n_modes, n_block=K, scint=scint, pad=pad, pad_block=pad_block, dnu_block=dnu_block)
     modes, mask = load_basis(basis)
     py = Pyramid.from_specula(pyramid['yml'], pyramid.get('overrides'), pupdata=pyramid.get('pupdata'),
+                              binning=pyramid.get('binning'),
                               pupil=resample(modes[:1], mask, int(yaml.safe_load(open(pyramid['yml']))['main']['pixel_pupil']))[1])
     modes, mask = resample(modes, mask, py.n)
+    modes = remove_piston(modes)
     lam = py.lam_nm
     A, E, Rec = wfs_maps(py, modes, mask, n_modes, lam, scint)
     t_maps = time.time() - t0
@@ -485,15 +494,3 @@ def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=
     out = ModalSpectra(nu, S, nub, B, params, info)
     out.rec = bk.n(Rec)
     return out
-
-
-def ekarus(n_sub=40, rmod=2.0, seeing=None, n_modes=None, n_block=100, root=ROOT, **kw):
-    """ekarus defaults: ekarus_main.yml atmosphere (seeing overridable), pyramid geometry as in
-    main_error_budget.py (pup_dist = max(14, 1.5 n_sub)), SPECULA pupdata, dm468_160pix KL basis."""
-    n_modes = n_modes or {10: 54, 20: 220, 40: 350}[n_sub]
-    pyr = dict(yml=YML, overrides=dict(pup_diam=float(n_sub), pup_dist=float(max(14, 60 / 40 * n_sub)),
-                                       mod_amp=float(rmod)),
-               pupdata=os.path.join(root, 'pupils', f'pyr_pupdata_{n_sub}x{n_sub}.fits'))
-    return compute(atm=atmosphere(YML, seeing), pyramid=pyr,
-                   basis=dict(root=root, ifunc='dm468_160pix_ifunc', m2c='dm468_160pix_m2c'),
-                   n_modes=n_modes, n_block=n_block, **kw)

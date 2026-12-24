@@ -27,6 +27,7 @@ import time
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import torch
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 import ao_control as C
@@ -44,7 +45,7 @@ VDOME, LDOME = 0.5, 0.57
 
 
 def nominal_atm():
-    a = A.atmosphere(A.YML, SEE)
+    a = A.atmosphere(EK.YML, SEE)
     return np.array(a['frac']), np.array(a['v']), np.array(a['theta'])
 
 

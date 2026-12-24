@@ -23,6 +23,7 @@ import time
 import numpy as np
 import torch
 import controller_laws as O                                                     # first: path of the modules of config/ekarus
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 T, D, AR = O.T, O.D, O.AR
 

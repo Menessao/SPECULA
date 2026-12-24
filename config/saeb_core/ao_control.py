@@ -11,7 +11,7 @@ Sampled-data model (= wiener_bound.py, sd_model.py): time in frames, w in cycles
   any controller u = F p, F = C / (1 + C P_d):  J = var_phi + <Gamma |F|^2 S_p> - 2 Re <F Xi>.
 Optical gain: m = og (c + a) + R n (diffraction-limited reconstructor R). The loop works in phase units
 (m / og): aliasing a is og-free, the noise is divided by og^2. An e2e aliasing variance (alias_var,
-which measures og a) is divided by og^2. loop.cost(ctrl, gain=og_true / og_design) scores an OG error.
+which measures og a) is divided by og^2, or by alias_og^2 (the OG of its own calibration) when given. loop.cost(ctrl, gain=og_true / og_design) scores an OG error.
 r0 scales turbulence AND aliasing by r0^(-5/3): here r0 never changes the aliasing shape or the
 aliasing / turbulence ratio. Wind: S(nu / k) / k; speed spread: log-normal mixture of such copies.
 """
@@ -22,27 +22,8 @@ import torch
 from astropy.io import fits
 from scipy.linalg import expm
 import _backend as bk
-from levels import LEVELS
-from specula.mmlib.utils import seeing_tag
-from specula.mmlib.save_correction_vector import level_tag
-
-ROOT = '/raid1/mmenessini/calibration/ekarus'
-
 
 # ============================================================================ inputs
-
-def budget(n_sub=40, rmod=2.0, seeing=1.5, n_modes=None, root=ROOT, corr=LEVELS[1]):
-    """ekarus error-budget products as Loop keyword arguments: rec (modes x signals, nm per signal),
-    alias_var (e2e og*a variance, nm^2), og, photon (mean normalised intensity per signal).
-    corr: partial-correction level (max_corr, min_corr, f) of the optical gains, one of levels.GRID_LEVELS[n_sub]."""
-    n_modes = n_modes or {10: 54, 20: 220, 40: 350}[n_sub]
-    tag = f'pyr{rmod:.1f}_{n_sub}x{n_sub}'
-    st = f'{tag}_{n_modes}modes_s{seeing_tag(seeing)}'
-    og_tag = f'{tag}_s{seeing_tag(seeing)}_{n_modes}modes_{level_tag(corr)}'
-    g = lambda *p: fits.getdata(os.path.join(root, *p)).astype(np.float64)
-    return dict(rec=fits.getdata(os.path.join(root, 'rec', f'{tag}_{n_modes}modes.fits'), 1).astype(np.float64),
-                alias_var=g('aliasing', st + '_aliasing.fits') ** 2, og=g('optgains', og_tag + '_og_pl.fits'),
-                photon=g('aliasing', st + '_slopes_null.fits'))
 
 
 class FuncSpectra:
@@ -199,7 +180,7 @@ class Loop:
     def __init__(self, spectra, fs, delay=2.0, dm=None, alias_var=None, alias_scale=None, og=None,
                  rec=None, ron=0.0, photon=None, flux=None, noise=None, r0=None, wind_scale=1.0,
                  speed_spread=0.0, vibrations=None, cross=False, n_freq=2 ** 15, modes=None,
-                 n_spread=9, nfold=None):
+                 n_spread=9, nfold=None, alias_og=None):
         """spectra: ModalSpectra or FuncSpectra; fs [Hz]; delay = Delta [frames]; dm: None or
         (f_res [Hz], zeta); alias_var: e2e aliasing variance (og a) [nm^2] per mode, or alias_scale:
         factor s_j on the model aliasing (default 1); og: optical gains; rec (modes x signals) [nm per
@@ -208,7 +189,9 @@ class Loop:
         noise: per-mode noise variance [nm^2/frame] instead; r0 [m] at 500 nm; wind_scale k;
         speed_spread: sigma of ln(speed) (shared by all layers); vibrations: list of (mode, f0 [Hz],
         zeta, variance [nm^2]); cross: include phi x (measurement error) in Sp and Xi;
-        modes: indices of the modes handled (default all)."""
+        modes: indices of the modes handled (default all); alias_og: optical gains of the calibration that
+        measured alias_var (controlled modes perfectly removed), which refer it to phase whatever the loop residual
+        (default: og, the gains of the loop)."""
         self.sp, self.fs, self.Delta, self.dm, self.cross = spectra, float(fs), float(delay), dm, cross
         self.N = int(n_freq)
         self.modes = np.arange(spectra.M) if modes is None else np.asarray(modes)
@@ -221,7 +204,8 @@ class Loop:
         self.og = og
         # aliasing scale s_j: model a -> physical a (og-free)
         if alias_var is not None:
-            self.s = np.asarray(alias_var, float)[self.modes] / (og[self.modes] ** 2 * self.kr0 * self._model_var('aa'))
+            ag = og if alias_og is None else np.asarray(alias_og, float)
+            self.s = np.asarray(alias_var, float)[self.modes] / (ag[self.modes] ** 2 * self.kr0 * self._model_var('aa'))
         else:
             s = np.ones(spectra.M) if alias_scale is None else np.broadcast_to(np.asarray(alias_scale, float), (spectra.M,))
             self.s = np.asarray(s)[self.modes]

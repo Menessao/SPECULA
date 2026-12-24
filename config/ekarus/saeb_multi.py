@@ -19,6 +19,7 @@ from functools import lru_cache
 import numpy as np
 import torch
 from astropy.io import fits
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 import ao_control as C

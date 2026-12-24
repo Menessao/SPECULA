@@ -14,16 +14,18 @@ from scipy.optimize import minimize
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 import ao_control as C
-from levels import LEVELS, GRID_LEVELS
+from levels import LEVELS, GRID_LEVELS, PERFECT
+GRID_LEVELS = {n: tuple(c for c in v if c != PERFECT) for n, v in GRID_LEVELS.items()}   # the deck predates the perfect level
 from specula.mmlib.utils import seeing_tag
 from specula.mmlib.save_correction_vector import correction_profile, level_ncorr, level_tag
 
 OUT = '/raid1/mmenessini/results/ekarus/saeb'                         # caches (spectra, controllers, grids)
 DECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'saeb')   # saeb.tex + img/ (img gitignored)
-CAL = A.ROOT
+CAL = EK.ROOT
 FS, DELTA, RON, SEE, RMOD = 1000.0, 2.0, 0.4 ** 2, 1.5, 5.0
 NM = {40: 350, 20: 220, 10: 54}
 SUB = np.pi / 4 * 40 ** 2 * (1 - 0.32 ** 2)               # 40x40 subapertures: fluxes quoted in phot/ms/subap
@@ -77,7 +79,7 @@ cal = lambda *p: fits.getdata(os.path.join(CAL, *p)).astype(float)
 
 @lru_cache(None)
 def basis():
-    return A.load_basis()
+    return EK.load_basis()
 
 
 @lru_cache(None)
@@ -85,7 +87,7 @@ def spectra(n=40):
     f = f'{OUT}/spectra_{n}_{NM[n]}modes.fits'
     if os.path.exists(f):
         return A.ModalSpectra.load(f)
-    sp = A.ekarus(n, RMOD, SEE, n_modes=NM[n], n_block=50 if n == 40 else 1)
+    sp = EK.ekarus(n, RMOD, SEE, n_modes=NM[n], n_block=50 if n == 40 else 1)
     sp.save(f)
     return sp
 
@@ -205,7 +207,7 @@ def diag(maps, atm, nu, filt=None, nch=1):
 
 
 def layers(c, v, th, h=None, L0=25.0):
-    a = A.atmosphere(A.YML, SEE)
+    a = A.atmosphere(EK.YML, SEE)
     n = len(c)
     L0 = np.broadcast_to(np.asarray(L0, float), (n,))
     return dict(r0=a['r0'], L0=25.0, D=a['D'], frac=list(c), v=list(v), theta=list(th), h=list(h if h is not None else [0.0] * n),
@@ -222,7 +224,7 @@ def psd_axes(ax, ylab=None, xl=(0.1, 500), yl=None):
 
 # ------------------------------------------------------------------------------------------------ no optical gains needed
 def fig_s05():
-    a = A.atmosphere(A.YML, SEE)
+    a = A.atmosphere(EK.YML, SEE)
     h = np.array(a['h']) / 1e3
     f, ax = fig_mm(50, 62)
     ax.plot(a['frac'], h, '-o', color=NAVY, ms=4)
@@ -258,7 +260,7 @@ def fig_s05():
 
 
 def fig_s11():
-    sp, a = spectra(), A.atmosphere(A.YML, SEE)
+    sp, a = spectra(), A.atmosphere(EK.YML, SEE)
     f, ax = fig_mm(144, 58, 1, 2)
     Vm = np.sum(np.array(a['frac']) * np.array(a['v']))
     from specula.mmlib.utils import radial_order
@@ -381,7 +383,7 @@ def fitting_variance(n_pairs=1000):
     """Variance [nm^2] left after removing the first 1..443 KL modes (Monte Carlo, modes removed screen by screen)."""
     modes, mask = basis()
     M, v = bk.t(modes.astype(np.float32)), 0
-    for ph in screens(A.atmosphere(A.YML, SEE), mask, n_pairs):
+    for ph in screens(A.atmosphere(EK.YML, SEE), mask, n_pairs):
         c = (ph @ M.T / M.shape[1]).double()
         v = v + ((ph.double() ** 2).mean(1, keepdim=True) - torch.cumsum(c ** 2, 1)).mean(0)
     return bk.n(v) / n_pairs
@@ -389,7 +391,7 @@ def fitting_variance(n_pairs=1000):
 
 def fig_s14():
     v = fitting_variance()
-    a, (modes, mask) = A.atmosphere(A.YML, SEE), basis()
+    a, (modes, mask) = A.atmosphere(EK.YML, SEE), basis()
     o2 = 1 - mask.sum() * (a['D'] / mask.shape[0]) ** 2 / (np.pi * a['D'] ** 2 / 4)
     N = np.arange(10, len(v) + 1)
     kl = np.sqrt(v[N - 1])
@@ -457,7 +459,7 @@ def fig_s16():
     ax.legend(loc='upper right', ncol=2, fontsize=8, columnspacing=1.0, handlelength=1.6)
     modes, mask = basis()
     M = bk.t(modes.astype(np.float32))
-    ph = next(screens(A.atmosphere(A.YML, SEE), mask, 1, seed=3))[0]
+    ph = next(screens(A.atmosphere(EK.YML, SEE), mask, 1, seed=3))[0]
     ax = sr.subplots(1, 2)
     for x, N in zip(ax, (54, 350)):
         r = ph - (ph @ M[:N].T / M.shape[1]) @ M[:N]
@@ -522,7 +524,7 @@ def fig_s23():
 
 
 def _cond():
-    a = A.atmosphere(A.YML, SEE)
+    a = A.atmosphere(EK.YML, SEE)
     return np.geomspace(0.1, 1000, 400), np.array(a['frac']), np.array(a['v']), np.array(a['theta']), np.array(a['h'])
 
 
@@ -1017,7 +1019,7 @@ def fig_s29():
 def _cross(n2, j=41):
     """Aliasing spectra (40x40, n2 x n2, cross), Hz grid, unit-OG model rescaled to the simulated power (without 1/og^2).
     10x10: in the combined system the 40x40 corrects modes 1-350, so its map is made blind to them too (*_dm350_* power)."""
-    a, nu = A.atmosphere(A.YML, SEE), spectra().nu.astype(float)
+    a, nu = A.atmosphere(EK.YML, SEE), spectra().nu.astype(float)
     m2 = aliasing_map(n2, j)
     if n2 == 10:
         K = basis()[0][:NM[40]]
@@ -1081,7 +1083,7 @@ PAD = 4
 def halos(nmc=400):
     """|FT mode|^2 [contrast per nm^2], radial profiles, and the fitting halo [contrast] from Monte Carlo screens."""
     modes, mask = basis()
-    n, a = mask.shape[0], A.atmosphere(A.YML, SEE)
+    n, a = mask.shape[0], A.atmosphere(EK.YML, SEE)
     k2 = (2 * np.pi / 750) ** 2
     idx = bk.t(np.flatnonzero(mask))
 

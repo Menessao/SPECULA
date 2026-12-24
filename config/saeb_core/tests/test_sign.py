@@ -6,10 +6,11 @@ import numpy as np
 import torch
 import _backend as bk
 import ao_spectra as A
+import ekarus_setup as EK                    # ekarus reference products
 
 
 def test_cross_spectrum_sign():
-    modes, mask = A.load_basis()
+    modes, mask = EK.load_basis()
     dx, L0, n = 1.82 / 160, 3.0, 160
     atm = A.atmosphere(dict(r0=0.1, L0=L0, D=1.82, frac=[1.0], h=[0.0], v=[dx], theta=[0.0]))
     sel = [0, 2]                                     # pair with a large delayed (odd) correlation

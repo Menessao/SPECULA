@@ -26,6 +26,7 @@ import time
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import torch
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_control as C
 import saeb_figures as S
@@ -426,7 +427,7 @@ def spectra(c, kind, ctrls, modes=(5, 20, 100, 300), tag=''):
     cl.L.__dict__.pop('_St', None)
     fr = bk.n(L.w) * FS
     turb = bk.n(cl.L._S('pp', L.w).real) * kr * 2 / FS
-    va = Q.alias_var(RM, s)[j] / og[j] ** 2
+    va = Q.alias_var(RM, s)[j] / Q.og_perfect(RM, s)[j] ** 2
     alias = bk.n(cl.Aa[bk.t(j, dev=D)]) * va[:, None] * 2 / FS
     nv = Q.noise(RM, s, f, FS)[j] / og[j] ** 2
     from specula.mmlib.utils import radial_order

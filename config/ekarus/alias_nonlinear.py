@@ -17,6 +17,7 @@ import numpy as np
 import torch
 from astropy.io import fits
 from scipy.ndimage import spline_filter
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 from pyramid import Pyramid
@@ -36,8 +37,8 @@ def r0_specula(s):
 
 
 def make_pyramid(rmod, mask, n_sub=40):
-    return Pyramid.from_specula(A.YML, dict(pup_diam=float(n_sub), pup_dist=float(max(14, 1.5 * n_sub)), mod_amp=float(rmod)),
-                                pupil=mask, pupdata=os.path.join(A.ROOT, 'pupils', f'pyr_pupdata_{n_sub}x{n_sub}.fits'))
+    return Pyramid.from_specula(EK.YML, dict(pup_diam=float(n_sub), pup_dist=float(max(14, 1.5 * n_sub)), mod_amp=float(rmod)),
+                                pupil=mask, pupdata=os.path.join(EK.ROOT, 'pupils', f'pyr_pupdata_{n_sub}x{n_sub}.fits'))
 
 
 class NonlinearWFS:
@@ -47,7 +48,7 @@ class NonlinearWFS:
         self.py = py = make_pyramid(rmod, mask, n_sub)
         Am, _, _ = A.wfs_maps(py, modes, mask, N, py.lam_nm)
         self.A = bk.t(Am.astype(np.float32)) / int(mask.sum())
-        R = fits.getdata(os.path.join(A.ROOT, 'rec', f'pyr{rmod:.1f}_{n_sub}x{n_sub}_{N}modes.fits'), 1)
+        R = fits.getdata(os.path.join(EK.ROOT, 'rec', f'pyr{rmod:.1f}_{n_sub}x{n_sub}_{N}modes.fits'), 1)
         self.R = bk.t(R.astype(np.float32))
         self.idx = bk.t(np.flatnonzero(mask))
         self.E, self.m = py.E.to(bk.C64), py.mask.to(bk.C64)
@@ -77,7 +78,7 @@ class FrozenFlow:
     def __init__(self, atm, mask, seed=0):
         self.n, self.idx, self.atm = mask.shape[0], bk.t(np.flatnonzero(mask)), atm
         self.dx = D / self.n
-        sc = [fits.getdata(os.path.join(A.ROOT, 'phasescreens', f'ps_seed{s}_dim8192_pixpit0.011_L025.0000_single.fits'))
+        sc = [fits.getdata(os.path.join(EK.ROOT, 'phasescreens', f'ps_seed{s}_dim8192_pixpit0.011_L025.0000_single.fits'))
               for s in SEEDS]
         self.sc = [bk.t(spline_filter(s.astype(np.float32) * 500 / (2 * np.pi), order=3, mode='grid-wrap', output=np.float32))
                    for s in sc]
@@ -114,10 +115,10 @@ def spectra(y, a):
 
 
 def main(rmods, n_sub=40, N=375, seeings=SEEINGS):
-    modes, mask = A.load_basis()
+    modes, mask = EK.load_basis()
     Npix = int(mask.sum())
     M = bk.t(modes[:N].astype(np.float32))
-    flow = FrozenFlow(A.atmosphere(A.YML), mask)
+    flow = FrozenFlow(A.atmosphere(EK.YML), mask)
     t = np.arange(int(T * FS)) / FS
     for rm in rmods:
         if all(os.path.exists(fname(rm, s, n_sub, N)) for s in seeings):

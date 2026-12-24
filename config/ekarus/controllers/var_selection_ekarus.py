@@ -17,6 +17,7 @@ import sys
 import time
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
+import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import ao_spectra as A
 import ao_control as C
 
@@ -42,11 +43,11 @@ def azimuthal_order(modes, mask, m_max=40, n_rings=12):
 
 t0 = time.time()
 if not os.path.exists(FN):            # 350 modes = the C.budget products (rec, aliasing, OG)
-    A.ekarus(40, 2.0, 1.5, n_block=350, dnu_block=0.8).save(FN)
+    EK.ekarus(40, 2.0, 1.5, n_block=350, dnu_block=0.8).save(FN)
 sp = A.ModalSpectra.load(FN)
 K = sp.K
-loop = C.Loop(sp, FS, DELAY, flux=FLUX, ron=RON, **C.budget(40, 2.0, 1.5))
-maps, mask = A.load_basis()
+loop = C.Loop(sp, FS, DELAY, flux=FLUX, ron=RON, **EK.budget(40, 2.0, 1.5))
+maps, mask = EK.load_basis()
 m_az = azimuthal_order(maps[:sp.M], mask)
 print(f'load {time.time() - t0:.0f}s; M = {sp.M}, block K = {K}; VAR({P}) ({P + 1} lags)')
 
@@ -101,7 +102,7 @@ print('\nrun times [s]:', ', '.join(f'{k} {v:.1f}' for k, v in T.items()))
 # ---- per-mode results for plot_ekarus.py: AR / full VAR (orders 2, 3), reduced VAR(2); wind x 1.5 (gain 1)
 t = time.time()
 ar3, full3 = loop.optimize_fir('ar', 3), loop.optimize_fir('var', 3)
-loop15 = C.Loop(sp, FS, DELAY, flux=FLUX, ron=RON, wind_scale=1.5, **C.budget(40, 2.0, 1.5))
+loop15 = C.Loop(sp, FS, DELAY, flux=FLUX, ron=RON, wind_scale=1.5, **EK.budget(40, 2.0, 1.5))
 w15 = dict(wind15_bound=loop15.bound('siso')['J'])
 for name, c in (('ar2', ar), ('var2', full), ('var2red', red)):
     w15[f'wind15_{name}'] = loop15.cost(c)                                     # nominal design, true wind x 1.5
