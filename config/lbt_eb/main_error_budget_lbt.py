@@ -49,6 +49,8 @@ TEMP = f'temp_overrides_{SIDE}'                       # per side: dx and sx can 
 
 # The yml files and temp_overrides.yml are relative paths: run from this directory
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
+from sampling import check_sampling                      # config/saeb_core (path set by levels -> lbt_setup)
+check_sampling(main_config, [*seeings, *og_seeings])
 
 def run_specula(calib_config):
     """Run a specula simulation, raising CalledProcessError if it fails."""

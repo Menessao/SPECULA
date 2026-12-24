@@ -62,13 +62,14 @@ def run(side, n, s, rm, ns):
     for q, c in enumerate(lev):
         C = bk.t(LV.correction(c, side, N)[:N].copy(), bk.F64); sx = lam * (1 - C) ** 2; og = torch.diagonal(Gm[q])
         o2 = lambda Z2: bk.n(((Z2 - torch.diag(torch.diagonal(Z2))) @ sx) / og ** 2)
-        res[f't{q}'] = (np.array(acc[q]) ** 2).mean(0)       # (7, N) variances per mode
+        A7 = np.array(acc[q]); res[f't{q}'] = A7.var(0, ddof=1)       # (7, N) variances per mode, mean over the screens (slope null) removed
+        res[f'mean{q}'] = A7.mean(0)
         res[f'user{q}'], res[f'inst{q}'] = o2(Gm[q] ** 2), o2(G2[q])     # rms off-diagonal, mean matrix / per-screen matrices
         res[f'G{q}'], res[f'Grms{q}'] = bk.n(Gm[q] / og[:, None]).astype(np.float32), bk.n(torch.sqrt(G2[q]) / og[:, None]).astype(np.float32)
         v = np.sqrt(res[f't{q}'].sum(1))
         print(f'{n}x{n} {c:9s} in-band {v[0]:5.0f} | extra term {v[1]:5.1f} | mean crosstalk: actual {v[2]:5.1f}, predicted from R IM_PC {np.sqrt(res[f"user{q}"].sum()):5.1f} | '
               f'per-screen crosstalk (fluctuation) {v[3]:5.1f}, predicted from rms of per-screen matrices {np.sqrt(res[f"inst{q}"].sum()):5.1f} | gain fluctuation {v[4]:5.1f} | '
-              f'rest {v[5]:5.1f} | extra with only diag(G) removed {v[6]:5.1f}', flush=True)
+              f'rest {v[5]:5.1f} | extra with only diag(G) removed {v[6]:5.1f} | mean of the extra term (removed) {np.sqrt((res[f"mean{q}"][1] ** 2).sum()):5.1f}', flush=True)
     np.savez(f'{OUT}/{side}/crosstalk_{n}_s{s:g}_rmod{rm:g}.npz', levels=lev, **res)
     print(f'{n}x{n}: {ns} screens, {time.time() - t0:.0f} s', flush=True)
 
@@ -87,6 +88,8 @@ def plot(side, s, rm):
             a.loglog(x, [np.sqrt(t[i].sum()) for t in T], ls, color=col, marker='o', ms=3, label=l)
         a.loglog(x, [np.sqrt(d[f'user{q}'].sum()) for q in range(nl)], ':', color=S.MB, marker='x', ms=4, label='rms off-diagonal of R·IM$_{PC}$ / OG')
         a.set(title=f'{n}×{n}', xlabel='in-band residual [nm]')
+        a.xaxis.set_minor_formatter(S.matplotlib.ticker.NullFormatter()); a.xaxis.set_major_locator(S.matplotlib.ticker.FixedLocator((20, 50, 100, 200, 500)))
+        a.xaxis.set_major_formatter(S.matplotlib.ticker.FormatStrFormatter('%g'))
         b = f.add_subplot(gs[1, c]); q = nl - 2; j = np.arange(1, T[q].shape[1] + 1)
         for l, i, col, ls in cur[:4]:
             b.loglog(j, np.sqrt(T[q][i]), ls, color=col, lw=0.9)

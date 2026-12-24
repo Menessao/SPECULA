@@ -133,6 +133,15 @@ def wspec(r0, L0, beta=11 / 3, c=1.0):
     return lambda f: k * (f * f + L0 ** -2) ** (-beta / 2)
 
 
+def unsampled_variance(atm, n):
+    """Phase variance [nm^2] of the turbulence that a grid of n pixels across D cannot carry (outside |fx|, |fy| < n / 2D):
+    to add to a fitting error measured on sampled screens. Checked on 1.0" LBT screens, 197 -> 394 px (2026-12-24)."""
+    th = (np.arange(500) + 0.5) / 500 * np.pi / 4
+    f = np.geomspace(1, 300, 2000)[:, None] * n / (2 * atm['D']) / np.cos(th)
+    w = bk.n(wspec(atm['r0'], atm['L0'])(bk.t(f, bk.F64)))
+    return float(2 * np.pi * np.trapezoid(w * f, f, axis=0).mean())
+
+
 def groups(atm, eps=0.0, lam_nm=None, scint=False):
     """Layers -> projection groups. Layers share a group (one G(q)) when direction, L0 and beta
     coincide and there is no altitude-dependent filter (scintillation)."""

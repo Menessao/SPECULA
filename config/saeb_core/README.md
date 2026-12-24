@@ -71,6 +71,17 @@ In `config/ekarus` (instrument-specific): `ekarus_setup.py` (`ekarus()`, `budget
 - Noise per signal: photon / flux + ron / flux^2 (photon = mean normalised intensity per signal, `*_slopes_null.fits`;
   flux = detected photons per valid pixel per frame; ron = read-noise VARIANCE), propagated with the e2e reconstructor.
 - Speed spread: one log-normal factor shared by all layers (Gauss-Hermite mixture of stretched copies).
+- ASSUMPTION: modal crosstalk (off-diagonal terms of R IM around the residual phase) is left out of the budget. Checked with
+  SPECULA closed loops (`lbt_eb/e2e_crosstalk.py`; LBT dx, rMod 3, leaky, 1 e-/ms/subap, 40x40 / 20x20 / 10x10 at 0.7, 1.0,
+  1.3"): alone it is 20-35 % of the in-band residual, but it is anti-correlated with the other terms, and the budget without
+  it is within 3 % of the simulated in-band residual (-1.7 to +2.7 %). Added in quadrature: +0.6 to +7.1 %. Not checked at
+  other fluxes, modulations or controllers.
+- Known differences of the single terms in the same runs (they partly compensate in the total):
+  - aliasing 1-7 % too high at 20x20 and 10x10 (-3 to +9 % at 40x40, where it is small): the calibrated rms is right
+    (within 4 %), but all of it gets the spectrum of the linear model, while the simulated aliasing has a tail at higher
+    frequencies that the loop does not follow. Not an optical gain effect;
+  - lag up to 7 % too low at 10x10 and 2 % at 20x20, up to 6 % too high at 40x40: the effective gain of the closed loop is
+    0.92-0.96, 0.99 and 1.01-1.06 times the budget one (medians over the modes).
 - Not modelled: chromatism, boiling, the noise of the flux normalisation, EMCCD excess noise.
 
 ## MIMO resolution (convergence test, ekarus 40x40 rMod 2, 50 modes, fs = 1 kHz)

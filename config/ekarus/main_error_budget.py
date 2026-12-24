@@ -37,6 +37,10 @@ root_dir='/raid1/mmenessini/calibration/ekarus'
 
 # The yml files and temp_overrides.yml are relative paths: run from this directory
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
+import sys
+sys.path.insert(1, os.path.join(os.path.dirname(os.getcwd()), 'saeb_core'))
+from sampling import check_sampling
+check_sampling(main_config, [*seeings, *og_seeings])
 
 def run_specula(calib_config):
     """Run a specula simulation, raising CalledProcessError if it fails."""

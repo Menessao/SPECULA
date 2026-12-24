@@ -161,3 +161,6 @@ config/aoeb/opt_iir/*.pkl
 config/aoeb/opt_iir/aoeb_order_cache_*.json
 config/figures/
 config/results/
+
+# Overrides written on the fly by the calibration scripts
+temp_overrides*.yml

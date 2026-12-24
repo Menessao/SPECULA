@@ -38,7 +38,7 @@ pupilstop:
 
 # Multi-layer atmospheric model
 atmo:
-  class:             'AtmoEvolution'
+  class:             'AtmoEvolution'         # closed loop: use fine_atmo.FineAtmoEvolution (2x grid, as e2e_crosstalk.py); this one smooths the layers
   simul_params_ref:  'main'
   L0:                25.0                   # [m] Outer scale
   heights:           [42.0, 140.0, 281.0, 562.0, 1125.0, 2250.0, 4500.0, 9000.0, 18000.0] # [m] at 0 zenith angle

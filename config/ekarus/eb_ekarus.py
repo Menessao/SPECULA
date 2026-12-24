@@ -56,6 +56,7 @@ from astropy.io import fits
 import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
 import ao_spectra as A
 import ao_control as C
+from sampling import check_sampling
 import saeb_figures as S
 from levels import GRID_LEVELS
 from specula.mmlib.utils import seeing_tag
@@ -83,6 +84,7 @@ def configure(nsub=40, nmodes=350, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=
     N, NMODES, LAT, PHOT_PER_E = int(nsub), int(nmodes), float(latency), float(phot_per_e)
     SEEINGS, RMODS, FSS = (tuple(sorted(float(x) for x in v)) for v in (seeings, rmods, fs))
     FLUX = PHOT_PER_E * np.array(sorted(float(x) for x in flux_e))
+    check_sampling(EK.YML, SEEINGS)
     OUT = f'{ROOT}/{N}x{N}_{NMODES}modes'
     SUBM = np.unique(np.round(np.geomspace(1, NMODES, 48)).astype(int)) - 1
     for c in (spectra, inpupil, noise_terms, alias_var, og_table, fitting, _wiener_evals):

@@ -22,6 +22,8 @@ Every stage is resumable and caches every design (search_*.json): extending a gr
 physical parameters (latency, photons per e-, cameras) are stored in config.json and must match the existing results.
 
 Model (= saeb_figures.py, the SAEB deck):
+- ASSUMPTION: modal crosstalk is not in the budget (within 3 % of the SPECULA in-band residual without it, see
+  "Physics and assumptions" in saeb_core/README.md).
 - flux: INCIDENT photons per ms per subaperture of the 40x40 grid (D/40 x D/40, the same unit for every sampling, so the
   configurations compare at equal stellar flux), BEFORE the loss outside the four pupils; converted to photoelectrons with
   PHOT_PER_E (default 1: the camera's 24 is an ADU conversion factor, not a QE, user 2026-12-17; results computed
@@ -40,7 +42,8 @@ Model (= saeb_figures.py, the SAEB deck):
 - optical gains: fixed point residual <-> OG between the calibrated correction levels of levels.py (ln OG linear in residual; first level = perfect correction, zero residual);
   og_extrap = 'below' / 'above' when the loop residual is outside the calibrated range ('above' is the doubtful one:
   OG extrapolated to a larger residual than any calibration; 'below' takes the OG of the first level).
-- fitting: KL Monte Carlo (1000 screen pairs, basis of the side) after NMODES modes, x (seeing / 1)^(5/3); the same for
+- fitting: KL Monte Carlo (1000 screen pairs, basis of the side) after NMODES modes, + analytic variance finer
+  than the 4.17 cm pupil grid (18 nm at 1.0"), x (seeing / 1)^(5/3); the same for
   every controller.
 - terms of a controller: lag = turbulence alone, aliasing = aliasing alone, noise = noise alone (independent sources:
   they add up exactly to the loop residual); total = fitting + lag + aliasing + noise.
@@ -62,6 +65,7 @@ from astropy.io import fits
 import lbt_setup as L                        # first: puts config/saeb_core on the path, LBT sides
 import ao_spectra as A
 import ao_control as C
+from sampling import check_sampling
 import lbt_common as S
 import levels as LV
 from levels import GRID_LEVELS
@@ -91,6 +95,7 @@ def configure(side='dx', nsub=40, nmodes=600, seeings=SEEINGS, rmods=RMODS, fs=F
     N, NMODES, LAT, READOUT, PHOT_PER_E = int(nsub), int(nmodes), float(latency), float(readout), float(phot_per_e)
     SEEINGS, RMODS, FSS = (tuple(sorted(float(x) for x in v)) for v in (seeings, rmods, fs))
     FLUX = PHOT_PER_E * np.array(sorted(float(x) for x in flux_e))
+    check_sampling(L.YML[SIDE], SEEINGS)
     OUT = f'{ROOT}/{N}x{N}_{NMODES}modes'
     SUBM = np.unique(np.round(np.geomspace(1, NMODES, 48)).astype(int)) - 1
     for c in (spectra, inpupil, slope_weights, noise_terms, alias_var, og_table, fitting, _wiener_evals):
@@ -227,7 +232,8 @@ def fitting(s):
     if not os.path.exists(f):
         os.makedirs(ROOT, exist_ok=True)
         np.save(f, S.fitting_variance(SIDE))
-    return float(np.load(f)[NMODES - 1]) * (s / S.SEE) ** (5 / 3)
+    atm = A.atmosphere(L.YML[SIDE], S.SEE)              # + the turbulence finer than the pupil grid of the screens
+    return (float(np.load(f)[NMODES - 1]) + A.unsampled_variance(atm, L.load_basis(SIDE)[1].shape[0])) * (s / S.SEE) ** (5 / 3)
 
 
 def og_perfect(rm, s):
@@ -287,7 +293,7 @@ def _save(kind, s, store):
     os.replace(f + '.tmp', f)
 
 
-MODEL = 'alias / og_perfect^2, perfect OG level (2026-12-24)'
+MODEL = 'alias / og_perfect^2, perfect OG level, fitting + unsampled turbulence (2026-12-24)'
 
 
 def _check_model(kind, s, store):
