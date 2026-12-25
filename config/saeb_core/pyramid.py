@@ -254,20 +254,3 @@ class Pyramid:
 
     def amp_T(self, s, chunk=8):
         return self._batched(self._lin_T, s, 'amp', 1, chunk)
-
-    def noise_var(self, n_ph_pix):
-        """Photon-noise variance of each normalised signal, n_ph_pix photons per valid pixel (a slope sums the
-        variances of its 4 pixels; sx and sy of a subaperture are also correlated, not returned here)."""
-        q = (self._comb(self.b0) if not self.slopes else self.b0.reshape(4, -1).sum(0).repeat(2)) / self.norm
-        return q * self.cnt / (4 * self.nv * n_ph_pix)
-
-
-def dot_test(py, seed=0):
-    """<s, L phi> vs <L^T s, phi> for phase and log-amplitude."""
-    rng = np.random.default_rng(seed)
-    x = rng.standard_normal((py.n, py.n)) * py.P
-    s = rng.standard_normal(4 * py.nv)
-    out = []
-    for f, fT in ((py.signal_lin, py.signal_lin_T), (py.amp_lin, py.amp_T)):
-        out.append((float(s @ bk.n(f(x))), float(np.sum(x * bk.n(fT(s))))))
-    return out

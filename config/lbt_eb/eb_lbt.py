@@ -39,7 +39,7 @@ Model (= saeb_figures.py, the SAEB deck):
   cannot be smaller).
 - aliasing: calibrated power per mode (SPECULA, that rMod and seeing) x spectral shape of the linear pyramid model,
   divided once by the OG of the perfect-correction level (the condition of that calibration), not by the loop OG.
-- optical gains: fixed point residual <-> OG between the calibrated correction levels of levels.py (ln OG linear in residual; first level = perfect correction, zero residual);
+- optical gains: fixed point residual <-> OG between the calibrated correction levels of levels.py (ln OG linear in the mode-weighted residual sum (j / N) sigma_j^2; first level = perfect correction, zero residual);
   og_extrap = 'below' / 'above' when the loop residual is outside the calibrated range ('above' is the doubtful one:
   OG extrapolated to a larger residual than any calibration; 'below' takes the OG of the first level).
 - fitting: KL Monte Carlo (1000 screen pairs, basis of the side) after NMODES modes, + analytic variance finer
@@ -54,7 +54,6 @@ Model (= saeb_figures.py, the SAEB deck):
   mode optimised at the optimum (its log compares with the search value).
 """
 import os
-import sys
 import json
 import time
 import argparse
@@ -68,9 +67,9 @@ import ao_control as C
 from sampling import check_sampling
 import lbt_common as S
 import levels as LV
-from levels import GRID_LEVELS
+from levels import CALIB_LEVELS as GRID_LEVELS   # perfect correction + closed loops (saeb_core/loop_levels.py)
+import loop_levels as LL
 from specula.mmlib.utils import seeing_tag
-from specula.mmlib.save_correction_vector import level_tag
 
 ROOTS = '/raid1/mmenessini/results/lbt/eb_lbt'      # one folder per side; spectra/ and fitting shared within a side
 ROOT, CAL, SIDE = None, None, None
@@ -98,7 +97,7 @@ def configure(side='dx', nsub=40, nmodes=600, seeings=SEEINGS, rmods=RMODS, fs=F
     check_sampling(L.YML[SIDE], SEEINGS)
     OUT = f'{ROOT}/{N}x{N}_{NMODES}modes'
     SUBM = np.unique(np.round(np.geomspace(1, NMODES, 48)).astype(int)) - 1
-    for c in (spectra, inpupil, slope_weights, noise_terms, alias_var, og_table, fitting, _wiener_evals):
+    for c in (spectra, inpupil, slope_weights, noise_terms, alias_var, og_table, fitting, _wiener_evals, _folded):
         c.cache_clear()
     os.makedirs(OUT, exist_ok=True)
     phys = dict(side=SIDE, nsub=N, nmodes=NMODES, latency=LAT, readout=READOUT, phot_per_e=PHOT_PER_E, cams=CAMS)
@@ -194,8 +193,10 @@ def og_calibrated(rm, s, c):
 
 @lru_cache(None)
 def og_table(rm, s):
+    """(mode-weighted residual [nm^2] (LL.mode_weighted), OG per mode) of the levels, sorted; every r2 of og_of / og_range is mode-weighted"""
     lam = spectra(rm).var('pp')[:NMODES] * (s / S.SEE) ** (5 / 3)        # turbulence: the same for every rMod
-    r2 = np.array([np.sum((1 - LV.correction(c, SIDE, NMODES)[:NMODES]) ** 2 * lam) for c in GRID_LEVELS[N]])
+    r2 = np.array([LL.residual(CAL, rm, N, s, NMODES, c) if LL.is_loop(c) else LL.mode_weighted((1 - LV.correction(c, SIDE, NMODES)[:NMODES]) ** 2 * lam)
+                   for c in GRID_LEVELS[N]])
     og = np.array([og_calibrated(rm, s, c) for c in GRID_LEVELS[N]], float)
     i = np.argsort(r2)
     return r2[i], og[i]
@@ -220,7 +221,7 @@ def og_of(rm, s, r2):
     if r2 > x[-1] and up.any() and (rm, s) not in _og_warned:
         # beyond the largest calibrated residual the OG should not grow: flag the (unphysical) extrapolation
         _og_warned.add((rm, s))
-        print(f'  WARNING: pyr{rm:.1f} {N}x{N} {s}": residual {np.sqrt(r2):.0f} nm above the largest calibrated '
+        print(f'  WARNING: pyr{rm:.1f} {N}x{N} {s}": mode-weighted residual {np.sqrt(r2):.0f} nm above the largest calibrated '
               f'{np.sqrt(x[-1]):.0f} nm, extrapolated OG above the last level on {int(up.sum())} modes '
               f'(max {out.max():.2f}); warned once per rMod and seeing', flush=True)
     return out, og_range(rm, s, r2)
@@ -244,33 +245,41 @@ def og_perfect(rm, s):
     return og[0]
 
 
-def loop(rm, s, fs, og, noise, **kw):
-    return C.Loop(spectra(rm), fs, delay(fs), alias_var=alias_var(rm, s), alias_og=og_perfect(rm, s), og=og, noise=noise,
-                  r0=A.r0_from_seeing(s), **kw)
+@lru_cache(4)
+def _folded(rm, s, fs, modes):
+    return C.Loop(spectra(rm), fs, delay(fs), alias_var=alias_var(rm, s), alias_og=og_perfect(rm, s), r0=A.r0_from_seeing(s),
+                  modes=None if modes is None else np.array(modes))
+
+
+def loop(rm, s, fs, noise, modes=None):
+    """noise: per-mode variance in phase units (/ OG^2): all that depends on the OG and on the flux, the folded spectra are reused"""
+    return _folded(rm, s, fs, None if modes is None else tuple(int(m) for m in modes)).with_noise(noise)
 
 
 def design(rm, s, fs, flux, kind, cam, r2=None, max_it=25):
     """OG fixed point; fixed controllers on SUBM, per-mode J interpolated (= saeb_figures._design).
+    r2 in: mode-weighted residual of the start; out: r2 = total in-band variance, w2 = the mode-weighted one.
     max_it = 1 with r2 = the Wiener residual: one design at the OG of the Wiener solution (the search)."""
     r2 = r2 or og_table(rm, s)[0][0]
     nz = noise0(rm, s, flux, fs, cam)
+    c = None
     for it in range(max_it):
         og, ext = og_of(rm, s, r2)
-        L = loop(rm, s, fs, og, nz / og ** 2)
+        L = loop(rm, s, fs, nz / og ** 2)
         Jb = L.bound('siso')['J']
         if kind == 'wiener':
             J = Jb
         else:
-            c = loop(rm, s, fs, og, nz / og ** 2, modes=SUBM).optimize(kind)
+            c = loop(rm, s, fs, nz / og ** 2, SUBM).optimize(kind, start=c)
             ratio = np.where(np.isfinite(c.J), c.J, 1e30) / Jb[SUBM]
             J = Jb * np.exp(np.interp(np.log(np.arange(NMODES) + 1), np.log(SUBM + 1), np.log(ratio)))
-        new = float(J.sum())
+        new = LL.mode_weighted(J)
         del L
         if abs(new - r2) < 1e-3 * r2:                        # r2 = 0 at the start (perfect level)
             break
         r2 = new
     torch.cuda.empty_cache()
-    return dict(r2=new, og=og, og_extrap=og_range(rm, s, new), it=it + 1)
+    return dict(r2=float(J.sum()), w2=new, og=og, og_extrap=og_range(rm, s, new), it=it + 1)
 
 
 # ------------------------------------------------------------------------------------------------ search
@@ -293,7 +302,7 @@ def _save(kind, s, store):
     os.replace(f + '.tmp', f)
 
 
-MODEL = 'alias / og_perfect^2, perfect OG level, fitting + unsampled turbulence (2026-12-24)'
+MODEL = 'alias / og_perfect^2, OG calibrated on closed loops, mode-weighted residual, fitting + unsampled turbulence (2026-12-24)'
 
 
 def _check_model(kind, s, store):
@@ -313,7 +322,7 @@ def evaluate(kind, s, a, b, x, store):
         for cam in cams(kind, s, k, rm, x, fs):
             w = warm(s, k, cam) if kind != 'wiener' else None
             d = design(rm, s, fs, x, kind, cam, w, max_it=1 if w else 25)
-            res[cam] = dict(total=d['r2'] + fitting(s), og_min=float(d['og'].min()), og_max=float(d['og'].max()),
+            res[cam] = dict(total=d['r2'] + fitting(s), w2=d['w2'], og_min=float(d['og'].min()), og_max=float(d['og'].max()),
                             og_extrap=d['og_extrap'], it=d['it'])
         store['evals'][k] = res
         _save(kind, s, store)
@@ -342,9 +351,9 @@ def cams(kind, s, k, rm, x, fs):
 
 
 def warm(s, k, cam):
-    """loop variance of the Wiener design at the same point: start of the OG fixed point of leaky / IIR2."""
+    """mode-weighted loop variance of the Wiener design at the same point: start of the OG fixed point of leaky / IIR2."""
     e = _wiener_evals(s).get(k, {}).get(cam)
-    return e['total'] - fitting(s) if e else None
+    return e['w2'] if e else None
 
 
 def _set_best(kind, s, x, a, b, store):
@@ -392,9 +401,9 @@ def exact(rm, s, fs, flux, kind, cam, chunk=50):
     out, B, Aa = [], [], []
     for i in range(0, NMODES, chunk):
         m = np.arange(i, min(i + chunk, NMODES))
-        full = loop(rm, s, fs, og, nz / og ** 2, modes=m)
+        full = loop(rm, s, fs, nz / og ** 2, m)
         turb = C.Loop(spectra(rm), fs, delay(fs), alias_scale=0.0, r0=A.r0_from_seeing(s), modes=m)
-        tal = loop(rm, s, fs, og, None, modes=m)                           # turbulence + aliasing, no noise
+        tal = loop(rm, s, fs, 0.0, m)                                      # turbulence + aliasing, no noise
         if kind == 'wiener':
             F = full.bound('siso', return_filter=True)['F']
             Jf, Jt, Ja = (bk_n(x.cost_F(F)) for x in (full, turb, tal))
@@ -406,7 +415,7 @@ def exact(rm, s, fs, flux, kind, cam, chunk=50):
         del full, turb, tal
         torch.cuda.empty_cache()
     T = np.concatenate(out, 1)
-    r = dict(terms=T, og=og, og_extrap=og_range(rm, s, float(T.sum())))
+    r = dict(terms=T, og=og, og_extrap=og_range(rm, s, LL.mode_weighted(T.sum(0))))
     if B:
         r['b'], r['a'] = np.concatenate(B), np.concatenate(Aa)
     return r
@@ -476,12 +485,10 @@ def table(out_dir=None):
 
 
 def _og_flag(d, cfg, rm, s, r2):
-    """'below' / 'above' / '' (older result files stored a bool: recomputed when the configuration is the current one)."""
+    """'below' / 'above' / '' ('?': older result files, which stored a bool)."""
     v = d['og_extrap'] if 'og_extrap' in d else None
     if v is not None and v.dtype.kind == 'U':
         return str(v)
-    if (cfg['nsub'], cfg['nmodes']) == (N, NMODES):
-        return og_range(rm, s, r2)
     return '?'
 
 

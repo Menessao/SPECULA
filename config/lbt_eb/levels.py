@@ -35,7 +35,12 @@ GRID_LEVELS = {
 # (in-band residual 0). Calibrated by main_error_budget_lbt.py; it also refers the calibrated aliasing to phase (og_perfect).
 PERFECT = (1.0, 1.0, 1.0)
 GRID_LEVELS = {n: (PERFECT,) + tuple(v) for n, v in GRID_LEVELS.items()}
-CALIB_LEVELS = GRID_LEVELS                       # calibrated = used by the OG lookup
+# Production levels (user, 2026-12-24): residual phases of SPECULA closed loops at these fluxes [e-/ms/subap40], one loop per rMod and
+# seeing (saeb_core/loop_levels.py), + the perfect correction. Used by the simpc stage and by the OG lookup of the budget (og_table).
+# GRID_LEVELS (a priori) are kept only for the first design of those loops.
+LOOP_LEVELS = {40: ('e1000', 'e3.16', 'e0.1', 'e0.01'), 20: ('e1000', 'e1', 'e0.1', 'e0.01'),
+               13: ('e1000', 'e0.316', 'e0.0316', 'e0.01'), 10: ('e1000', 'e0.316', 'e0.0316', 'e0.01')}
+CALIB_LEVELS = {n: (PERFECT,) + v for n, v in LOOP_LEVELS.items()}
 
 
 def tag(level):

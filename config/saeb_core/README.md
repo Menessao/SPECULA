@@ -33,12 +33,28 @@ variances). The per-mode variances `J` [nm^2] are kept because they add up over 
 | `pyramid.py` | linear pyramid (modulation, field stop, SPECULA geometry and pupdata), phase and log-amplitude responses and their adjoints |
 | `ao_spectra.py` | atmosphere, KL basis, line-integral engine, `ModalSpectra` (FITS), `compute` (atm, pyramid and basis always given) |
 | `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms` |
+| `loop_levels.py`, `loop_phase.py`, `fine_atmo.py` | optical gains around the residual of SPECULA closed loops (see below) |
+| `og_pca.py` | check (`check`) and PCA figures of the calibrated optical gains |
+| `run_all.sh` | all the budgets, detached: LBT dx and sx, then ekarus |
+| `sampling.py` | warning when the pupil grid samples r0 below Nyquist |
 | `wiener_bound.py`, `sd_model.py` | references (unchanged) |
 | `tests/` | validation on the ekarus products: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
 
 In `config/ekarus` (instrument-specific): `ekarus_setup.py` (`ekarus()`, `budget()`, `load_basis()`, `ROOT`, `YML`),
-`alias_nonlinear.py` and `aliasing_spectra.ipynb` (E2E reference of the aliasing spectra), `og_figures.py`, `controllers/`,
+`alias_nonlinear.py` and `aliasing_spectra.ipynb` (E2E reference of the aliasing spectra), `controllers/`,
 `eb_ekarus.py`, the SAEB deck scripts.
+
+## Optical gains of the budgets (since 2026-12-25)
+- Levels (`levels.CALIB_LEVELS`): perfect correction + four fluxes. A level `e<flux>` is a 7 s SPECULA loop with the leaky integrator of the
+  budget (|S| <= 6 dB) for every sampling, rMod and seeing; the interaction matrix is measured around 69 of its residual phases. The
+  a-priori levels (`GRID_LEVELS`) only give the first design of those loops.
+- Lookup: ln OG is linear in the mode-weighted residual sum (j / N) sigma_j^2 between two levels. At the same total residual the OG depends on
+  the controller (0.31-0.56 at ~385 nm, LBT 40x40, rMod 3, 1.0"); with the weighted one the error of the lookup is 0.6 % rms
+  (total residual: 15 %), tested on that case only (`lbt_eb/og_controllers.py`). Extrapolation is not reliable (up to 24 %).
+- Pokes (`loop_phase.poke_patterns`): the first 24 modes one at a time, the others together with orthogonal signs, 64 patterns per phase:
+  7x fewer steps at 600 modes. Against one mode at a time on the same phases: 0.5-0.6 % rms (2 % max) at rMod 2-3, 2.5 % rms (17 % max,
+  0.01 absolute) at rMod 0, 1.3", 0.01 e-, where the OG is 0.15. The calibration of 2026-12-25 used one mode at a time.
+- Open: bright rMod 0 loops leave 1.4-2.2x the residual of the budget; do not trust an rMod 0 optimum for bright stars.
 
 ## Conventions
 - OPD in nm; KL modes 1 nm rms each (coefficient = pupil mean of map x phase); r0 at 500 nm along the line of
@@ -80,14 +96,11 @@ In `config/ekarus` (instrument-specific): `ekarus_setup.py` (`ekarus()`, `budget
   - aliasing 1-7 % too high at 20x20 and 10x10 (-3 to +9 % at 40x40, where it is small): the calibrated rms is right
     (within 4 %), but all of it gets the spectrum of the linear model, while the simulated aliasing has a tail at higher
     frequencies that the loop does not follow. Not an optical gain effect;
-  - OPTICAL GAIN 3-18 % too low in the budget (variance weighted; 10x10 3-6 %, 20x20 5-10 %, 40x40 4-18 %, growing with
-    seeing), measured on the closed loop in two independent ways that agree within 2 %: the injected measurement noise as
-    a probe, and a poke on the phase of the loop. The regression of the measurement on the residual (`analyse` in
-    e2e_crosstalk.py) is biased LOW, because in closed loop the residual reacts to the past measurement errors: do not
-    use it as the OG. The split into lag / crosstalk of `analyse` inherits this bias.
-  - With the measured OG the in-band budget falls 2-8 % below the simulation at 20x20 and 40x40 (1.3", 40x40: 227 nm
-    against 247): the low OG and the missing crosstalk compensate. Correcting the OG alone makes the total worse, so the
-    crosstalk assumption has to be reviewed together with the OG (open, 2026-12-24).
+  - with the a-priori OG levels used until 2026-12-24 the optical gain was 3-18 % too low (in-loop probe and poke agree within 2 %) and hid
+    the missing crosstalk: with the measured OG the in-band budget falls 2-8 % below the simulation at 20x20 and 40x40. The levels now
+    come from closed loops, so the crosstalk assumption has to be checked again (open);
+  - the regression of the measurement on the residual (`analyse` in e2e_crosstalk.py) is biased LOW in closed loop, because the residual
+    reacts to the past measurement errors: do not use it as the OG. Its split into lag / crosstalk inherits the bias.
 - Not modelled: chromatism, boiling, the noise of the flux normalisation, EMCCD excess noise.
 
 ## MIMO resolution (convergence test, ekarus 40x40 rMod 2, 50 modes, fs = 1 kHz)
@@ -149,7 +162,7 @@ error changes the POL reconstruction).
 
 ## Optimiser
 All modes and 20 starts (sd_model's defaults, resonant and random) in one batch, damped Newton with exact per-element
-Hessians (autograd) on a stable-pole parametrisation (complex pair: radius / angle; real pair: tanh), closed-loop
+Hessians (autograd; converged elements are dropped) on a stable-pole parametrisation (complex pair: radius / angle; real pair: tanh), closed-loop
 stability by an exact Schur-Cohn test (infeasible steps rejected), |S| <= `sens_max_db` (default 20 dB) as a stiff
 penalty. Coarse grid 2^12, warm start from the neighbouring modes, polish on the loop grid. On the cases of
 `README_sensitivity.md` it equals the Nelder-Mead reference (IIR2 1.0783 / 1.0101 / 1.0065, leaky 1.322 / 5.385 /

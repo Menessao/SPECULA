@@ -8,12 +8,11 @@ from astropy.io import fits
 
 from specula.mmlib.yaml_overrides import write_yaml_overrides
 from specula.mmlib.compute_rec import compute_and_save_rec
-# from specula.mmlib.utils import get_pupil_mask, read_freq, r0_from_seeing
 
 from specula.mmlib.save_correction_vector import save_correction_vector, level_ncorr, level_tag
 from specula.mmlib.utils import seeing_tag
 
-from levels import CALIB_LEVELS
+from levels import CALIB_LEVELS, GRID_LEVELS
 
 
 rMods = np.array([0,1,2,3,4,5]) #np.array([0,3,4,5])
@@ -130,13 +129,19 @@ pcimpath = os.path.join(root_dir,'pcim')
 os.makedirs(ogpath,exist_ok=True)
 os.makedirs(pcimpath,exist_ok=True)
 ncycles = 69
+import loop_levels as LL
+import eb_ekarus as E
+def sampling(p, n):
+    p['pyr'].update(pup_diam=float(n), pup_dist=float(np.max((min_pup_dist, max_pup_dist/max(n_subaps)*n))))
+LOOPS = LL.LoopLevels(E, main_config, root_dir, sampling, GRID_LEVELS)
+tag_of = lambda c: c if LL.is_loop(c) else level_tag(c)
 for i in np.argsort(-n_subaps):
     n_subap, N = n_subaps[i], max_modes[i]
     pup_dist = np.max((min_pup_dist,max_pup_dist/max(n_subaps)*n_subap))
     for level in CALIB_LEVELS[int(n_subap)]:
-        cvec_fname = save_correction_vector(dir_path=root_dir,max_corr=level[0],min_corr=level[1],Nmodes=443,Ncorrmodes=level_ncorr(level,N))
+        cvec_fname = None if LL.is_loop(level) else save_correction_vector(dir_path=root_dir,max_corr=level[0],min_corr=level[1],Nmodes=443,Ncorrmodes=level_ncorr(level,N))
         for rMod in rMods:
-            if all(os.path.exists(os.path.join(ogpath,f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{stag(s)}_{N:1.0f}modes_{level_tag(level)}_og_pl.fits'))
+            if all(os.path.exists(os.path.join(ogpath,f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{stag(s)}_{N:1.0f}modes_{tag_of(level)}_og_pl.fits'))
                    for s in og_seeings):
                 continue                                        # level already calibrated: no pinv
             im_tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_im'
@@ -144,8 +149,10 @@ for i in np.argsort(-n_subaps):
             im = im[:,:N]
             rec = np.linalg.pinv(im)
             for seeing in og_seeings:
-                tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{stag(seeing)}_{N:1.0f}modes_{level_tag(level)}'
-                if not os.path.exists(os.path.join(ogpath,tag+'_og_pl.fits')):
+                tag = f'pyr{rMod:1.1f}_{n_subap:.0f}x{n_subap:.0f}_s{stag(seeing)}_{N:1.0f}modes_{tag_of(level)}'
+                if LL.is_loop(level):                           # phases of the closed loop instead of random screens
+                    LOOPS.calibrate(tag, LOOPS.make(float(rMod), int(n_subap), float(seeing), int(N), level), float(rMod), int(n_subap), int(N))
+                elif not os.path.exists(os.path.join(ogpath,tag+'_og_pl.fits')):
                     simpc_tag = tag+'_simpc_pl'
                     temp_im_tag = tag+'_pcim_temp'
                     # One run: the full push-pull sequence of the N modes is repeated ncycles times,

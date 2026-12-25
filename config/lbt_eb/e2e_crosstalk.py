@@ -1,12 +1,13 @@
-"""How much of the per-screen modal crosstalk (check_crosstalk.py) gets through the closed loop? SPECULA run at one budget point.
+"""How much of the per-screen modal crosstalk gets through the closed loop? SPECULA run at one budget point.
 Leaky integrator designed by eb_lbt (budget without crosstalk), same delay, flux and EMCCD noise in SPECULA. Three measurements
 of every step with the same reconstructor: m (noisy, drives the loop), m0 (same pyramid frame, no noise), mp (second pyramid on
 the residual with the controlled modes removed: aliasing of that step). With r = in-band residual (projection of the phase):
   m = OG r + a + (m - m0) + x,   a = mp OG / OG_perfect,   OG_j = <(m0 - a)_j r_j> / <r_j^2>,   x = crosstalk (+ gain fluctuation, higher orders)
 The loop is linear in modal space (per-mode filter), so replaying it with one input at a time (turbulence, aliasing, noise, x)
 splits r exactly: the sum must give back the simulated r (closure).
-SPECULA needs a whole number of frames of delay: fs = (n - 1) / (latency + readout / binning), n = 2 or 3, the better in the budget.
-usage: python e2e_crosstalk.py design|check|run|analyse|poke|budgetct|all SIDE NSUB SEEING [FLUX=1 RMOD=3]   |   figure|pokefig SIDE   (E2E_GPU, AO_DEVICE)"""
+The replay of this script (not SPECULA: 'delay' of its filters can be fractional) needs a whole number of frames of delay:
+fs = (n - 1) / (latency + readout / binning), n = 2 or 3, the better in the budget.
+usage: python e2e_crosstalk.py design|check|run|analyse|poke|budgetct|all SIDE NSUB SEEING [FLUX=1 RMOD=3]   |   figure|pokefig SIDE   (E2E_GPU, AO_DEVICE, E2E_SEED)"""
 import os, sys, json, subprocess
 import numpy as np
 from astropy.io import fits
@@ -15,8 +16,10 @@ SPECULA = '/home/mmenessini/.conda/envs/specula/bin/specula'
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOTAL, START = float(os.environ.get('E2E_TOTAL', 7.0)), float(os.environ.get('E2E_START', 1.0))
 GPU = os.environ.get('E2E_GPU', '0')
-FINE = int(os.environ.get('E2E_FINE', 2))                         # moving layers on a grid FINE x finer than the pupil (fine_atmo.py); 1: AtmoEvolution
-VAR = f'_fine{FINE}' if FINE > 1 else ''
+FINE = int(os.environ.get('E2E_FINE', 2))                         # moving layers on a grid FINE x finer than the pupil (saeb_core/fine_atmo.py); 1: AtmoEvolution
+SEED = int(os.environ.get('E2E_SEED', 1))                         # turbulence seed (same design, other screens)
+BAND = int(os.environ.get('E2E_BAND', 1))                         # 1: layers limited to the band of the pupil grid (no folded power, "b")
+VAR = (f'_fine{FINE}' + 'b' * BAND if FINE > 1 else '') + (f'_seed{SEED}' if SEED != 1 else '')
 EF_STEP = 47                                                       # phase of the loop stored every EF_STEP frames (poke)
 CMD = sys.argv[1]
 SIDE = sys.argv[2]
@@ -32,6 +35,8 @@ def budget_setup():
     import eb_lbt as E, lbt_setup as L
     E.ROOTS = OUT
     E.configure(side=SIDE, nsub=n, nmodes=L.NMODES[n][0], seeings=(s,), check=False)
+    if not all(os.path.exists(E.og_file(rm, s, c)) for c in E.GRID_LEVELS[n]):
+        E.GRID_LEVELS = E.LV.GRID_LEVELS                           # loops not calibrated yet: a-priori levels
     return E, L
 
 
@@ -75,6 +80,9 @@ def simulate(total, mag, name):
     if FINE > 1:
         del p['atmo']['fov']
         p['atmo'].update({'class': 'fine_atmo.FineAtmoEvolution', 'oversampling': FINE, 'screens_dir': p['main']['root_dir'] + 'phasescreens/'})
+        if BAND:
+            p['atmo']['band_angles'] = p['wind_direction']['constant']
+    p['atmo']['seed'] = SEED
     p['pyr']['mod_amp'] = rm
     p['ocam'].update(binning=int(d['binning']), dt=dt, excess_noise=True, emccd_gain=600)
     p['pyr_slopes']['pupdata_object'] = f'pyr_pupdata_{n}x{n}'
@@ -103,7 +111,7 @@ def simulate(total, mag, name):
     os.makedirs(f'{DIR}/{name}', exist_ok=True)
     f = f'{DIR}/{name}.yml'
     yaml.safe_dump(p, open(f, 'w'), sort_keys=False)
-    r = subprocess.run([SPECULA, '--target', GPU, '--no-speed-report', f], cwd=HERE, env=dict(os.environ, PYTHONPATH=HERE))
+    r = subprocess.run([SPECULA, '--target', GPU, '--no-speed-report', f], cwd=HERE, env=dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(HERE), 'saeb_core')))
     if r.returncode:
         sys.exit(r.returncode)
     return f'{DIR}/{name}/{sorted(os.listdir(f"{DIR}/{name}"))[-1]}'
@@ -196,7 +204,7 @@ def analyse():
              x_in=var(x) / og ** 2, **{f'v_{k}': v for k, v in V.items()})
 
 
-def poke(n_pair=60, n_rand=30, n_modes=40):
+def poke(n_pair=90, n_rand=30, n_modes=40):
     """OG as in the calibration (R_jj of the interaction matrix around the residual phase), on phase frames of the loop itself:
     derivative of the noiseless measurement of mode j for a poke of mode j alone, frame by frame (saeb_core pyramid model).
     paired: phase of the loop; random: in-band residual of one frame + uncontrolled turbulence of another."""
@@ -239,8 +247,8 @@ def poke(n_pair=60, n_rand=30, n_modes=40):
     rand = np.array([gains(inb[i] + out[(i + h) % len(ok)]) for i in w])
     unc = float((out ** 2).mean().sqrt())
     print(f'  uncontrolled turbulence {unc:.1f} nm rms, von Karman (fitting) {np.sqrt(E.fitting(s)):.1f}', flush=True)
-    sim = np.sqrt(np.load(f'{DIR}/analysis.npz')['rv'].sum())
-    bud = E.og_of(rm, s, float(sim) ** 2)[0]
+    rv = np.load(f'{DIR}/analysis.npz')['rv'][:N]; sim = np.sqrt(rv.sum())
+    bud = E.og_of(rm, s, E.LL.mode_weighted(rv))[0]
     reg = np.load(f'{DIR}/analysis.npz')['og']
     np.savez(f'{DIR}/og_poke.npz', J=J, pair=pair, rand=rand, r=np.sqrt((r ** 2).sum(1)), sim=sim, unc=unc, budget_sim=bud, budget=d['og'][:N], reg=reg)
     x = np.arange(1, N + 1); full = lambda v: np.interp(np.log(x), np.log(J + 1), v).mean()
@@ -252,7 +260,7 @@ def budgetct(ns=4):
     """Crosstalk predicted by the budget alone (nothing from the closed loop). Modes i of the budget residual leak into the measurement
     of mode j: input spectrum sum_(i != j) G_ji^2 PSD_i(f) / OG_j^2, then through the budget loop of mode j like a measurement error.
     G^2: (a) calibrated mean matrix R IM_PC of the level closest to the residual, (b) mean square of the matrices of ns single
-    screens (budget residual shape + uncontrolled turbulence; Jacobian at half the in-band residual, as check_crosstalk.py)."""
+    screens (budget residual shape + uncontrolled turbulence; Jacobian at half the in-band residual)."""
     import torch
     E, L = budget_setup()
     import _backend as bk, ao_spectra as A, ao_control as C, lbt_common as S, levels as LV
@@ -277,13 +285,13 @@ def budgetct(ns=4):
                 db = py._bin(2 * (A0.conj()[None] * py._F(py._embed(1j * E1[None] * img(M[i:i + 6] * k)[:, None]))).real.mean(1))
                 o.append((py._comb(db) / fl - s0 * db.sum(-1, keepdim=True) / b.sum()) @ R.T)
             G2 = G2 + torch.cat(o).T ** 2 / ns; done += 1
-    r2 = E.og_table(rm, s)[0]; lv = LV.GRID_LEVELS[n][int(np.argmin(np.abs(np.sqrt(r2) - np.sqrt(J.sum()))))]
+    r2 = E.og_table(rm, s)[0]; lv = E.GRID_LEVELS[n][int(np.argmin(np.abs(np.sqrt(r2) - np.sqrt(E.LL.mode_weighted(J)))))]
     Gm = R @ bk.t(fits.getdata(E.pcim_file(rm, s, lv)).astype(float)[:, :N], bk.F64)
     # per-mode residual spectra of the budget loop: turbulence |S|^2, aliasing and noise |1 - S|^2 (frame grid)
     nz = E.noise0(rm, s, flux, fs, 'em600'); num, den = d['num'] * og[:N, None], d['den']; P, F2 = [], []
     for i in range(0, N, 50):
         m = np.arange(i, min(i + 50, N))
-        full = E.loop(rm, s, fs, og, nz / og ** 2, modes=m)
+        full = E.loop(rm, s, fs, nz / og ** 2, m)
         turb = C.Loop(E.spectra(rm), fs, E.delay(fs), alias_scale=0.0, r0=A.r0_from_seeing(s), modes=m)
         c = full._poly(bk.t(num[m], bk.F64, bk.DEV64)) / full._poly(bk.t(den[m], bk.F64, bk.DEV64)); sen = 1 / (1 + c * full.Pd)
         P.append(sen.abs() ** 2 * turb.Sp + (1 - sen).abs() ** 2 * (full.Sp - turb.Sp)); F2.append((c * sen).abs() ** 2 * full.wts); w = full.wts
@@ -364,11 +372,11 @@ def figure():
         # optical gains: simulation, budget (interpolated), calibrated levels around the residual of the loop
         o = ax2[i, c]; av = lambda v: np.array([v[l - 1:h - 1].mean() for l, h in zip(e[:-1], e[1:])])
         E.configure(side=SIDE, nsub=int(q[0].split('x')[0]), nmodes=N, check=False)
-        r2, og = E.og_table(float(q[3].split('/')[0][4:]), float(q[1][1:])); w = int(np.clip(np.searchsorted(r2, float(d['total']) ** 2), 1, len(r2) - 1))
+        r2, og = E.og_table(float(q[3].split('/')[0][4:]), float(q[1][1:])); w = int(np.clip(np.searchsorted(r2, E.LL.mode_weighted(d['rv'])), 1, len(r2) - 1))
         o.semilogx(xb, av(og[0]), ':', color=S.GREY, lw=1.4, label='calibrated, perfect correction')
         for lv, ls in ((w - 1, '-'), (w, '-.')):
             if lv:
-                o.semilogx(xb, av(og[lv]), ls, color=S.GREY, lw=1, label='calibrated level, ' + ('below' if lv == w - 1 else 'above') + ' the loop residual')
+                o.semilogx(xb, av(og[lv]), ls, color=S.GREY, lw=1, label='calibrated level, ' + ('below' if lv == w - 1 else 'above') + ' the loop residual (mode-weighted)')
                 o.annotate(f'{np.sqrt(r2[lv]):.0f} nm', (1, av(og[lv])[0]), xytext=(2, 3 if lv == w - 1 else -9), textcoords='offset points', ha='left', fontsize=7, color=S.GREY)
         o.fill_between(xb, *(av(d[z]) for z in ('og_lo', 'og_hi')), color=S.MB, alpha=0.25, lw=0)
         o.semilogx(xb, av(d['og']), color=S.MB, lw=1.8, label='simulation')

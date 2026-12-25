@@ -12,10 +12,8 @@ import time
 import numpy as np
 import torch
 import eb_lbt as E
-import lbt_setup as L
 import ao_control as C
 import ao_spectra as A
-import levels as LV
 
 OUTP = '/raid1/mmenessini/results/lbt/eb_lbt_paper'
 SETS = {40: 600, 20: 250, 13: 100, 10: 54}

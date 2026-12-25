@@ -1,13 +1,13 @@
 """Comparison of the LBT budget with a pure integrator against the paper tables (see check_paper.py, paper_tables.py).
 usage: python check_paper_cmp.py fixed|optim [--side dx]"""
-import os, sys, json
+import os, sys
 from functools import lru_cache
 import numpy as np
 from astropy.io import fits
 import check_paper as P
 import eb_lbt as E
 import levels as LV
-from paper_tables import T2, T3, T4
+from paper_tables import T2, T4
 
 SIDE = sys.argv[sys.argv.index('--side') + 1] if '--side' in sys.argv else 'dx'
 LG = np.log(P.GL)
@@ -42,7 +42,7 @@ def inputs(n, rm):
 
 
 def og_at(I, s, r2):
-    """eb_lbt.og_of at a seeing without calibration: ln OG at the same residual, linear in seeing^(5/3) (0.7", 1.0")"""
+    """eb_lbt.og_of at a seeing without calibration: ln OG at the same mode-weighted residual, linear in seeing^(5/3) (0.7", 1.0")"""
     def one(q):
         x, og = I['og'][q]
         if r2 <= x[0]:
@@ -95,13 +95,14 @@ def budget(tau, n, rm, fs, s, flux, nm, g, gtt=None, vib=None, og=None, f2=2.0, 
             v = look(np.broadcast_to(T[f'V_{fs}'][vib[0]], (2, len(LG))), gl[:2]) * vib[1]
             t = t.copy(); t[:2] += v
         new = float(t.sum() + a.sum() + z.sum() + tail)
+        w2 = E.LL.mode_weighted(np.r_[t + a + z, I['lam'][nm:] * k])       # the OG lookup
         if not np.isfinite(new):
             return None
-        if last is not None and abs(new / r2 - 1) < 1e-4:
+        if last is not None and abs(w2 / r2 - 1) < 1e-4:
             break
-        last, r2 = r2, new
+        last, r2 = r2, w2
     return dict(fit=I['fit'][nm - 1] * k, time=t.sum(), noise=z.sum(), alias=a.sum(), og=o, inband=new,
-                tot=I['fit'][nm - 1] * k + t.sum() + a.sum() + z.sum(), above=new > I['og'][1.0][0][-1])
+                tot=I['fit'][nm - 1] * k + t.sum() + a.sum() + z.sum(), above=w2 > I['og'][1.0][0][-1])
 
 
 def sr(v):

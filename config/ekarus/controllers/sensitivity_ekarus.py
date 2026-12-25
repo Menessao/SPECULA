@@ -114,6 +114,8 @@ def noise(rm, s, flux, fs):
 
 @lru_cache(None)
 def og_table(rm, s):
+    raise SystemExit('to adapt before a rerun (2026-12-25): the OG lookup of eb_ekarus takes the mode-weighted residual (loop_levels.mode_weighted), '
+                     'different at every seeing; here and in controller_laws.py / model_errors_ekarus.py r2 is the total one')
     x = np.array(E.og_table(rm, 1.5)[0]) * (s / 1.5) ** (5 / 3)
     L = [np.log(E.og_table(rm, c)[1]) for c in (1.0, 1.5, 2.0)]
     u, v = s ** (5 / 3), np.array([1.0, 1.5 ** (5 / 3), 2.0 ** (5 / 3)])

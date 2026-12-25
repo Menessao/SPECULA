@@ -15,11 +15,9 @@ which measures og a) is divided by og^2, or by alias_og^2 (the OG of its own cal
 r0 scales turbulence AND aliasing by r0^(-5/3): here r0 never changes the aliasing shape or the
 aliasing / turbulence ratio. Wind: S(nu / k) / k; speed spread: log-normal mixture of such copies.
 """
-import os
 import time
 import numpy as np
 import torch
-from astropy.io import fits
 from scipy.linalg import expm
 import _backend as bk
 
@@ -223,6 +221,14 @@ class Loop:
         self.num, self.den = plant(self.Delta, dm, self.fs)
         self._fold()
 
+    def with_noise(self, noise):
+        """the same loop with another per-mode noise variance [nm^2/frame] (all the modes of the spectra): the folded spectra are reused"""
+        new = object.__new__(Loop)
+        new.__dict__.update(self.__dict__)
+        new.noise = np.broadcast_to(np.asarray(noise, float), (self.sp.M,))[self.modes].copy()
+        new.Sp = self.Sp0 + bk.t(new.noise, bk.F64, self.Sp0.device)[:, None]
+        return new
+
     # -- spectra access
     def _model_var(self, name):
         sp = self.sp
@@ -309,7 +315,7 @@ class Loop:
             Sf = Sf + pp
         self.wts = torch.full((N // 2 + 1,), 2.0 / N, device=dev, dtype=bk.F64)
         self.wts[0] = self.wts[-1] = 1.0 / N
-        self.Sp = Sp + bk.t(self.noise, bk.F64, dev)[:, None]
+        self.Sp0, self.Sp = Sp, Sp + bk.t(self.noise, bk.F64, dev)[:, None]
         self.Xi, self.Gam = Xi, self._gamma(w)
         self.var_phi = (Sf * self.wts).sum(-1)
         self.w = w
@@ -692,36 +698,39 @@ class Loop:
         return _schur_stable(ch)
 
     def optimize(self, kind='iir2', modes=None, sens_max_db=None, n_coarse=2 ** 12, n_random=6,
-                 iters=(60, 30, 30), seed=1, verbose=False):
+                 iters=(60, 30, 30), seed=1, verbose=False, start=None):
         """Batched optimisation of one SISO controller per mode ('int', 'leaky', 'iir2', 'iir3'): all modes
         and starts at once (damped Newton with exact Hessians on a stable-pole parametrisation;
         closed-loop stability by Schur-Cohn, |S| <= sens_max_db (default SENS_MAX_DB, inf = no limit) as a stiff penalty). Coarse grid
         (n_coarse), warm start from the neighbouring modes, polish on this loop's grid.
-        iters: Newton iterations of the three phases."""
+        iters: Newton iterations of the three phases. start: controller of the same kind and modes optimised in a similar condition
+        (another noise): replaces the start set, first phase skipped."""
         t0 = time.time()
         sel = np.arange(len(self.modes)) if modes is None else np.searchsorted(self.modes, modes)
         coarse = self if n_coarse >= self.N else self._resampled(n_coarse)
         smin = 10 ** (-(SENS_MAX_DB if sens_max_db is None else sens_max_db) / 10)
-        th0, fam0 = _starts(kind, n_random, seed)                        # (S, P), (S,)
-        nm = len(sel)
-        ar = torch.arange(nm, device=bk.DEV64)
-        th = bk.t(th0, bk.F64, bk.DEV64)[:, None].expand(-1, nm, -1).clone()
-        fam = bk.t(fam0, dev=bk.DEV64)[:, None].expand(-1, nm).clone()
         jref = torch.clamp(coarse._siso_sel(sel), min=1e-30)
-        th, J = _newton(coarse, kind, th, fam, sel, jref, smin, iters[0])
-        # warm start: each mode also restarts from the best of its neighbours
-        ib = J.argmin(0)
-        best, fb = th[ib, ar], fam[ib, ar]
+        ar = torch.arange(len(sel), device=bk.DEV64)
+        if start is not None:
+            best, fb = start.theta
+        else:
+            th0, fam0 = _starts(kind, n_random, seed)                    # (S, P), (S,)
+            th = bk.t(th0, bk.F64, bk.DEV64)[:, None].expand(-1, len(sel), -1)
+            fam = bk.t(fam0, dev=bk.DEV64)[:, None].expand(-1, len(sel))
+            th, J = _newton(coarse, kind, th, fam, sel, jref, smin, iters[0], tol=1e-8)
+            ib = J.argmin(0)
+            best, fb = th[ib, ar], fam[ib, ar]
+        # each mode also restarts from the best of its neighbours
         th = torch.stack([best] + [best.roll(s, 0) for s in (1, -1, 2, -2)])
         fam = torch.stack([fb] + [fb.roll(s, 0) for s in (1, -1, 2, -2)])
-        th, J = _newton(coarse, kind, th, fam, sel, jref, smin, iters[1])
+        th, J = _newton(coarse, kind, th, fam, sel, jref, smin, iters[1], tol=1e-8)
         ib = J.argmin(0)
         best, fb = th[ib, ar][None], fam[ib, ar][None]
         jref = torch.clamp(self._siso_sel(sel), min=1e-30)
         th, J = _newton(self, kind, best, fb, sel, jref, smin, iters[2])
         b, a = _theta_to_ba(kind, th[0], fb[0])
         ctrl = Controller(kind, bk.n(b), bk.n(a), self.modes[sel], bk.n(J[0] * jref))
-        ctrl.J = self.cost(ctrl)
+        ctrl.J, ctrl.theta = self.cost(ctrl), (th[0], fb[0])
         if verbose:
             print(f'{kind}: {len(sel)} modes optimised in {time.time() - t0:.1f}s')
         return ctrl
@@ -889,35 +898,43 @@ def _objective(loop, kind, th, fam, sel, jref, smin):
     return J, ok
 
 
-def _newton(loop, kind, th, fam, sel, jref, smin, iters, tol=1e-12):
+def _newton(loop, kind, th, fam, sel, jref, smin, iters, tol=1e-12, max_rej=12):
     """Batched damped Newton (all modes x starts at once). Exact per-element gradient and Hessian
     (autograd; the elements are independent), saddle-free step -V (|e| + lam)^-1 V^T g, a step is
-    accepted per element if the closed loop stays stable and J decreases (lam / 3), else lam x 4."""
-    sel = bk.t(sel, dev=th.device)
-    P = th.shape[-1]
+    accepted per element if the closed loop stays stable and J decreases (lam / 3), else lam x 4.
+    An element is left out of the next iterations once it converged: relative decrease < tol, or max_rej
+    rejected steps in a row (lam x 4^max_rej: no descent left)."""
+    shape, P = th.shape[:-1], th.shape[-1]
+    sel = bk.t(sel, dev=th.device).expand(shape).reshape(-1)
+    th, fam, jref = th.reshape(-1, P).clone(), fam.reshape(-1), jref.expand(shape).reshape(-1)
 
-    def ev(x):
+    def ev(x, i):
         x = x.detach().requires_grad_(True)
-        J, ok = _objective(loop, kind, x, fam, sel, jref, smin)
+        J, ok = _objective(loop, kind, x, fam[i], sel[i], jref[i], smin)
         g, = torch.autograd.grad(torch.where(ok, J, 0 * J).sum(), x, create_graph=True)
-        H = torch.stack([torch.autograd.grad(g[..., i].sum(), x, retain_graph=i < P - 1)[0] for i in range(P)], -1)
+        H = torch.autograd.grad(g, x, eye[:, None].expand(P, len(x), P), is_grads_batched=True)[0].movedim(0, -1)
         return torch.where(ok, J.detach(), torch.full_like(J, np.inf)), ok, torch.nan_to_num(g.detach()), \
             torch.nan_to_num(0.5 * (H + H.mT).detach())
-    J, ok, g, H = ev(th)
+    eye = torch.eye(P, dtype=th.dtype, device=th.device)
+    i = torch.arange(len(th), device=th.device)
+    J, ok, g, H = ev(th, i)
     lam = 1e-3 * torch.linalg.eigvalsh(H).abs().amax(-1).clamp(min=1e-12)
+    rej = torch.zeros_like(i)
+    i = i[torch.isfinite(J)]                                          # an unstable start never moves
     for it in range(iters):
-        e, V = torch.linalg.eigh(H)
-        step = -(V @ ((V.mT @ g[..., None]) / (e.abs() + lam[..., None])[..., None]))[..., 0]
-        Jx, okx, gx, Hx = ev(th + step)
-        acc = okx & (Jx < J)
-        th = torch.where(acc[..., None], th + step, th)
-        dJ = torch.where(acc, J - Jx, torch.zeros_like(J))
-        J, g, H = torch.where(acc, Jx, J), torch.where(acc[..., None], gx, g), torch.where(acc[..., None, None], Hx, H)
-        lam = torch.where(acc, lam / 3, lam * 4)
-        if it > 5 and float(torch.where(torch.isfinite(J), dJ / J.abs().clamp(min=1e-30), 0 * J).amax()) < tol \
-                and bool(acc.any()) is False:
+        if not len(i):
             break
-    return th, J
+        e, V = torch.linalg.eigh(H[i])
+        x = th[i] - (V @ ((V.mT @ g[i][..., None]) / (e.abs() + lam[i][..., None])[..., None]))[..., 0]
+        Jx, okx, gx, Hx = ev(x, i)
+        acc = okx & (Jx < J[i])
+        done = acc & ((J[i] - Jx) < tol * J[i].abs())
+        k = i[acc]
+        th[k], J[k], g[k], H[k] = x[acc], Jx[acc], gx[acc], Hx[acc]
+        lam[i] = torch.where(acc, lam[i] / 3, lam[i] * 4)
+        rej[i] = torch.where(acc, 0, rej[i] + 1)
+        i = i[~done & (rej[i] < max_rej)]
+    return th.reshape(*shape, P), J.reshape(shape)
 
 
 # ============================================================================ studies

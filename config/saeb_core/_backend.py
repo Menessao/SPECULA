@@ -22,14 +22,6 @@ if _gpu:   # MAGMA's batched complex128 LU fails (illegal memory access) at K ~ 
         torch.backends.cuda.preferred_linalg_library('cusolver')
 
 
-def set_device(dev=None, dev64=None):
-    global DEV, DEV64
-    if dev is not None:
-        DEV = torch.device(dev)
-    if dev64 is not None:
-        DEV64 = torch.device(dev64)
-
-
 def t(x, dtype=None, dev=None):
     """numpy / scalar / tensor -> tensor on DEV (or dev)."""
     if isinstance(x, torch.Tensor):
@@ -46,11 +38,6 @@ def t(x, dtype=None, dev=None):
 def n(x):
     """tensor -> numpy."""
     return x.detach().cpu().numpy() if isinstance(x, torch.Tensor) else np.asarray(x)
-
-
-def sync():
-    if DEV.type == 'cuda':
-        torch.cuda.synchronize(DEV)
 
 
 def peak_mem_gb(reset=False):

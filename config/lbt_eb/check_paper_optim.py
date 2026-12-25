@@ -9,7 +9,8 @@ os.environ['AO_DEVICE'] = 'cpu'
 import numpy as np
 import multiprocessing as mp
 import check_paper_cmp as Q
-from check_paper_cmp import P, T2, T3, T4, budget, look, og_paper, tab
+from check_paper_cmp import P, budget, look, tab
+from paper_tables import T2, T3, T4
 
 arg = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
 TAU, NP = arg('--tau', 1.05), arg('--procs', 24)
