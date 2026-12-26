@@ -5,15 +5,16 @@ against the Wiener bound of the NEW condition (ekarus, inputs and model of eb_ek
 usage (from config/ekarus/controllers, specula env; AO_DEVICE=cuda:N picks the GPU):
   python sensitivity_ekarus.py check                      # OG files + validation against eb_ekarus (run it first)
   python sensitivity_ekarus.py frozen [FLUX ...]          # frozen controllers + Wiener at the nominal rMod / fs
-  python sensitivity_ekarus.py grid                       # Wiener with rMod / fs re-optimised (full grid, all fluxes)
   python sensitivity_ekarus.py reopt [FLUX ...]           # leaky / IIR2 re-optimised, nominal rMod / fs
   python sensitivity_ekarus.py plot
 Results: results/ekarus/eb_ekarus/40x40_350modes/sensitivity/ (json per stage and flux, figures, csv).
 
-STATUS 2026-12-20: 1000 e- dropped from FLUXES, figures and csv on disk not redrawn yet (they still include it). To do:
-pass fmax=FMAX / f to series() for 'flux' in plot() (points brighter than m = 0), then rerun plot.
+2026-12-25: OG lookup of eb_ekarus (closed-loop levels, mode-weighted residual), aliasing referred to phase by og_perfect, pole limit
+of the budget, no limit on |S| (user), fluxes 0.1 / 1 / 10 / 100 e-, seeing only between the calibrations (1-2"). Two losses:
+frozen / re-optimised = cost of the wrong assumption; re-optimised / Wiener = limit of the controller type.
 
-Nominal: 1.5", nominal wind, FLUX e-/ms/subap40, rMod / fs / EMCCD gain of the Wiener optimum of eb_ekarus at that flux.
+Nominal: 1.5", nominal wind, FLUX e-/ms/subap40, RMOD (3), fs of the Wiener optimum of
+eb_ekarus at that rMod and flux, EMCCD gain 600.
 - seeing, flux, wind ('tracked' OG): the controller divides by the TRUE OG, which is the fixed point OG(residual) of the
   loop being scored. Closed-loop stability then depends on the plant only: a frozen controller cannot become unstable.
 - 'ogest', wrong OG estimate: the controller divides by og_nom / g (fixed), the true OG follows the residual obtained:
@@ -24,8 +25,8 @@ Nominal: 1.5", nominal wind, FLUX e-/ms/subap40, rMod / fs / EMCCD gain of the W
   The last two can be unstable. The solution reported is the smallest residual r2 = J(OG(r2)) reached from below; 'lin' is
   False when the loop is unstable at the nominal OG: the residual then only stays finite because it lowers the OG.
 - residuals are IN-BAND (350 modes), nm rms; fitting is common to all the curves and stored apart.
-- seeing between / beyond the calibrations (OG 1, 1.5, 2"; aliasing and null frames 1 ... 2"): ln OG of each correction
-  level quadratic in s^(5/3), ln aliasing linear in ln s, null frames linear in s. Outside 1-2" = extrapolation.
+- seeing between / beyond the calibrations (OG 1, 1.5, 2"; aliasing and null frames 1 ... 2"): ln OG quadratic in s^(5/3) at the
+  same (mode-weighted residual) / s^(5/3), ln aliasing linear in ln s, null frames linear in s. Outside 1-2" = extrapolation.
 """
 import os
 import sys
@@ -38,24 +39,24 @@ sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 import torch
 from astropy.io import fits
-import ekarus_setup as EK                    # first: puts config/saeb_core on the path, ekarus defaults
+import ekarus_setup                         # first: puts config/saeb_core on the path, ekarus defaults
 import _backend as bk
 import ao_spectra as A
 import ao_control as C
 import saeb_figures as S
 import eb_ekarus as E
+import loop_levels as LL
 
 NOM_S = 1.5
-FLUXES = (1.0, 10.0, 100.0)                             # 1000 e- dropped: m = -2.2 with 24 phot/e-
-FMAX = 137.6                                           # m = 0: no brighter star is computed
-SEE = (0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5, 1.65, 1.8, 2.0, 2.25, 2.5)
-FX = (0.0316, 0.0562, 0.1, 0.178, 0.316, 0.562, 1.0, 1.78, 3.16, 5.62, 10.0)
-WIND = (1 / 3, 0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0)
+RMOD = 3.0                                             # rMod of the nominal loops (user, 2026-12-25)
+FLUXES = (0.1, 1.0, 10.0, 100.0)
+SEE = (1.0, 1.1, 1.2, 1.35, 1.5, 1.65, 1.8, 2.0)
+FX = (0.1, 0.178, 0.25, 0.5, 1.0, 2.0, 4.0, 10.0)
+WIND = (0.5, 0.6, 0.7, 0.85, 1.0, 1.2, 1.5, 1.75, 2.0)
 OGE = tuple(np.round(np.geomspace(0.5, 2.0, 25), 4))   # contains 1
 OGT = tuple(np.round(np.geomspace(0.5, 1.4, 17), 4))
-RE = dict(seeing=(0.8, 1.0, 1.2, 1.5, 1.8, 2.0, 2.5), flux=(0.0316, 0.1, 0.316, 1.0, 3.16, 10.0),
-          wind=(1 / 3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0))
-WITH_OG = False                                       # optical-gain errors (ogest, ogtrue) in frozen / plot
+RE = dict(seeing=(1.0, 1.2, 1.5, 1.8, 2.0), fx=(0.1, 0.25, 0.5, 1.0, 2.0, 10.0), wind=(0.5, 0.7, 1.0, 1.2, 1.5, 2.0))
+WITH_OG = True                                        # optical-gain errors (ogest, ogtrue) in frozen / plot
 CAM = 'em600'
 KINDS = ('leaky', 'iir2')
 OUT = f'{E.ROOT}/40x40_350modes/sensitivity'
@@ -63,10 +64,9 @@ ALIAS_S = ('1.0', '1.2', '1.25', '1.5', '1.75', '1.8', '2.0')
 
 
 def init():
-    """eb_ekarus configuration without rewriting its config.json. Pole limit: the value this study was computed with.
-    No limit on |S| (the 20 dB one was dropped on 2026-12-18; those results are in limit_20dB/)."""
+    """eb_ekarus configuration without rewriting its config.json. Pole limit of the budget; no limit on |S| (user,
+    2026-12-18 and 2026-12-25; eb_ekarus has 20 dB)."""
     C.SENS_MAX_DB = np.inf
-    C.RHO = C.RHO_LEAK = 0.9995
     E.N, E.NMODES, E.OUT = 40, 350, f'{E.ROOT}/40x40_350modes'
     E.SUBM = np.unique(np.round(np.geomspace(1, E.NMODES, 48)).astype(int)) - 1
     os.makedirs(OUT, exist_ok=True)
@@ -112,27 +112,25 @@ def noise(rm, s, flux, fs):
     return sh / fl + rd / fl ** 2
 
 
-@lru_cache(None)
-def og_table(rm, s):
-    raise SystemExit('to adapt before a rerun (2026-12-25): the OG lookup of eb_ekarus takes the mode-weighted residual (loop_levels.mode_weighted), '
-                     'different at every seeing; here and in controller_laws.py / model_errors_ekarus.py r2 is the total one')
-    x = np.array(E.og_table(rm, 1.5)[0]) * (s / 1.5) ** (5 / 3)
-    L = [np.log(E.og_table(rm, c)[1]) for c in (1.0, 1.5, 2.0)]
-    u, v = s ** (5 / 3), np.array([1.0, 1.5 ** (5 / 3), 2.0 ** (5 / 3)])
+def og_at(rm, s, w2):
+    """OG at the mode-weighted residual w2 (LL.mode_weighted): the lookup of eb_ekarus at 1, 1.5 and 2"; in between, ln OG quadratic in
+    s^(5/3) at the same w2 / s^(5/3) (the calibrated levels cover the same range of it at every seeing)."""
+    c = np.array([1.0, 1.5, 2.0])
+    if s in c:
+        return E.og_of(rm, s, w2)[0]
+    u, v = s ** (5 / 3), c ** (5 / 3)
     w = [np.prod([(u - v[j]) / (v[i] - v[j]) for j in range(3) if j != i]) for i in range(3)]
-    return x, sum(a * b for a, b in zip(w, L))
+    return np.exp(sum(a * np.log(E.og_of(rm, q, w2 * z / u)[0]) for a, q, z in zip(w, c, v)))
 
 
 def og_perfect(rm, s):
     """OG of the aliasing calibration (perfect correction), as eb_ekarus.og_perfect"""
-    x, L = og_table(rm, s)
-    assert x[0] == 0
-    return np.exp(L[0])
+    return og_at(rm, s, 0.0)
 
 
 def og_of(rm, s, r2):
-    x, L = og_table(rm, s)
-    return np.exp(lin(r2, x, L))
+    raise SystemExit('to adapt before a rerun (2026-12-25): this caller (controller_laws.py) passes the total residual, the OG lookup needs '
+                     'the mode-weighted one: use og_at(rm, s, LL.mode_weighted(J))')
 
 
 # ------------------------------------------------------------------------------------------------ loops
@@ -161,59 +159,75 @@ class Cell:
         return new
 
 
-def fixed_point(f, r2, tol=1e-5, n=200):
-    """r2 = f(r2), iterated from below (f grows with r2: noise and aliasing increase as the OG drops)."""
+def fixed_point(f, tol=1e-5, n=200):
+    """per-mode residuals J = f(w2) with w2 = mode_weighted(J), iterated from below (f grows with w2: the noise increases as the
+    OG drops). Returns (J, w2); inf: no solution (runaway or unstable)."""
+    w2 = 0.0
     for _ in range(n):
-        new = f(r2)
+        J = f(w2)
+        new = LL.mode_weighted(J)
         if not np.isfinite(new) or new > 1e9:
-            return np.inf
-        if abs(new - r2) < tol * r2:
-            return new
-        r2 = new
-    return np.nan
+            return np.inf, np.inf
+        if abs(new - w2) < tol * new:
+            return J, new
+        w2 = new
+    return np.nan, np.nan
 
 
-def wiener(cell, s, flux, g=1.0):
-    f = lambda r2: float(cell.loop(s, flux, og_of(cell.rm, s, r2), g).bound('siso')['J'].sum())
-    return fixed_point(f, og_table(cell.rm, s)[0][0])
+def wiener(cell, s, flux, g=1.0, full=False):
+    """total variance; full: (per-mode variances, mode-weighted residual)"""
+    r = fixed_point(lambda w2: cell.loop(s, flux, og_at(cell.rm, s, w2), g).bound('siso')['J'])
+    return r if full else float(np.sum(r[0]))
 
 
-def frozen(cell, ctrl, s, flux):
+def frozen(cell, ctrl, s, flux, full=False):
     """fixed controller, true OG tracked."""
-    f = lambda r2: float(cell.loop(s, flux, og_of(cell.rm, s, r2)).cost(ctrl).sum())
-    return fixed_point(f, og_table(cell.rm, s)[0][0])
+    r = fixed_point(lambda w2: cell.loop(s, flux, og_at(cell.rm, s, w2)).cost(ctrl))
+    return r if full else float(np.sum(r[0]))
 
 
-def mistuned(cell, ctrl, flux, og_nom, g, true, r_nom):
-    """controller dividing by og_nom / g (true = False) or by og_nom with a true OG g OG(r2) (true = True)."""
+def above(rm, s, w2):
+    """OG extrapolated beyond the largest calibrated residual"""
+    return bool(w2 / s ** (5 / 3) > min(E.og_table(rm, c)[0][-1] / c ** (5 / 3) for c in ((s,) if s in (1.0, 1.5, 2.0) else (1.0, 1.5, 2.0))))
+
+
+def mistuned(cell, ctrl, flux, og_nom, g, true, w_nom):
+    """controller dividing by og_nom / g (true = False) or by og_nom with a true OG g OG(w2) (true = True).
+    Returns (total variance, w2, stable at the nominal OG)."""
     s = NOM_S
 
-    def J(r2):
-        og = og_of(cell.rm, s, r2)
-        v = cell.loop(s, flux, og, g if true else 1.0).cost(ctrl, gain=(g * og / og_nom)[:, None]).sum()
-        return float(v) if np.isfinite(v) else np.inf
+    def J(w2):
+        og = og_at(cell.rm, s, w2)
+        return cell.loop(s, flux, og, g if true else 1.0).cost(ctrl, gain=(g * og / og_nom)[:, None])
 
-    x = np.geomspace(0.5, 3e3, 100) * r_nom
+    def W(w2):
+        v = LL.mode_weighted(J(w2))
+        return v if np.isfinite(v) else np.inf
+
+    ok = bool(np.isfinite(cell.loop(s, flux, og_nom).cost(ctrl, gain=g).sum()))
     lo = None
-    for hi in x:
-        if J(hi) < hi:
+    for hi in np.geomspace(0.5, 3e3, 100) * w_nom:
+        if W(hi) < hi:
             break
         lo = hi
     else:
-        return np.inf, False
+        return np.inf, np.inf, ok
     if lo is None:
-        return np.nan, True
+        return np.nan, np.nan, ok
     for _ in range(30):
         mid = np.sqrt(lo * hi)
-        lo, hi = (lo, mid) if J(mid) < mid else (mid, hi)
-    return hi, bool(np.isfinite(cell.loop(s, flux, og_nom).cost(ctrl, gain=g).sum()))
+        lo, hi = (lo, mid) if W(mid) < mid else (mid, hi)
+    return float(J(hi).sum()), float(hi), ok
 
 
 # ------------------------------------------------------------------------------------------------ nominal
 def nominal(flux):
-    p = json.load(open(f'{E.OUT}/search_wiener_s{NOM_S}.json'))['best'][f'{flux:.4g}']
-    assert p['cam'] == CAM
-    return p['rmod'], p['fs']
+    """(RMOD, best frame rate of the Wiener bound at that rMod), from the cached designs of eb_ekarus."""
+    ev = json.load(open(f'{E.OUT}/search_wiener_s{NOM_S}.json'))['evals']
+    T = {(RMOD, fs): ev[E._key(RMOD, fs, flux)] for fs in E.FSS}
+    p = min(T, key=lambda k: min(c['total'] for c in T[k].values()))
+    assert min(T[p], key=lambda c: T[p][c]['total']) == CAM
+    return p
 
 
 def controller(flux, kind):
@@ -222,6 +236,7 @@ def controller(flux, kind):
     f = f'{OUT}/nominal_{kind}_flux{flux:.3g}.npz'     # not the best_*.npz of eb_ekarus: those have |S| <= 20 dB
     if os.path.exists(f):
         d = np.load(f)
+        assert (float(d['rmod']), float(d['fs'])) == (rm, fs), f'{f}: designed at another rMod / fs, move it away'
         return C.Controller(kind, d['b'], d['a'], np.arange(E.NMODES)), d['og'], float(d['terms'].sum())
     print(f'designing {kind} at rMod {rm:.0f}, {fs:.0f} Hz, {flux:g} e-', flush=True)
     d = E.exact(rm, NOM_S, fs, flux, kind, CAM)
@@ -229,14 +244,10 @@ def controller(flux, kind):
     return controller(flux, kind)
 
 
-def conditions(flux, grids=None):
-    g = grids or dict(seeing=SEE, flux=FX, wind=WIND)
-    out = [('seeing', v, v, flux, 1.0) for v in g['seeing']]
-    fx = [v for v in g['flux'] if v * flux <= FMAX]
-    if fx[-1] * flux < 0.9 * FMAX and fx[-1] < 10:
-        fx.append(FMAX / flux)
-    out += [('flux', v, NOM_S, v * flux, 1.0) for v in fx]
-    return out + [('wind', v, NOM_S, flux, v) for v in g['wind']]
+def conditions(flux, seeing=SEE, fx=FX, wind=WIND):
+    """(parameter, value, seeing, flux, wind scale)"""
+    return ([('seeing', v, v, flux, 1.0) for v in seeing] + [('flux', v, NOM_S, v * flux, 1.0) for v in fx]
+            + [('wind', v, NOM_S, flux, v) for v in wind])
 
 
 def key(par, v):
@@ -260,75 +271,61 @@ def run_frozen(flux):
     cell = Cell(rm, fs)
     for par, v, s, x, k in conditions(flux):
         c = cell if k == 1 else Cell(rm, fs, k)
-        out[key(par, v)] = dict(wiener=wiener(c, s, x), **{q: frozen(c, ct[q][0], s, x) for q in KINDS})
+        d = out[key(par, v)] = {}
+        for q in ('wiener',) + KINDS:
+            J, w2 = wiener(c, s, x, full=True) if q == 'wiener' else frozen(c, ct[q][0], s, x, full=True)
+            d[q], d[q + '_above'] = float(np.sum(J)), above(rm, s, w2)
     for g in OGE if WITH_OG else ():
         out[key('ogest', g)] = dict(wiener=out[key('seeing', NOM_S)]['wiener'])
     for g in OGT if WITH_OG else ():
         out[key('ogtrue', g)] = dict(wiener=wiener(cell, NOM_S, flux, g))
     for q in KINDS if WITH_OG else ():
-        r_nom = out[key('seeing', NOM_S)][q]
-        og_nom = og_of(rm, NOM_S, r_nom)
+        w_nom = frozen(cell, ct[q][0], NOM_S, flux, full=True)[1]
+        og_nom = og_at(rm, NOM_S, w_nom)
         for par, gs in (('ogest', OGE), ('ogtrue', OGT)):
             for g in gs:
-                r, ok = mistuned(cell, ct[q][0], flux, og_nom, g, par == 'ogtrue', r_nom)
-                out[key(par, g)].update({q: r, q + '_lin': ok, q + '_above': bool(r > og_table(rm, NOM_S)[0][-1])})
+                r, w2, ok = mistuned(cell, ct[q][0], flux, og_nom, g, par == 'ogtrue', w_nom)
+                out[key(par, g)].update({q: r, q + '_lin': ok, q + '_above': above(rm, NOM_S, w2)})
     out['nominal'] = dict(rmod=rm, fs=fs, fitting={f'{s:.4g}': E.fitting(s) for s in SEE})
     save(f'frozen_{flux:g}', out)
     print(f'frozen {flux:g} e-: {time.time() - t0:.0f} s', flush=True)
 
 
-def run_grid():
-    """Wiener bound of every condition on the full (rMod, fs) grid."""
-    out = load('grid')
-    for k in sorted({c[4] for c in conditions(1.0)}, key=lambda k: abs(np.log(k))):
-        todo = [(f, *c) for f in FLUXES for c in conditions(f) if c[4] == k]
-        for rm in E.RMODS:
-            for fs in E.FSS:
-                cid = f'{rm:.0f}|{fs:.0f}'
-                miss = [q for q in todo if cid not in out.get(f'{q[0]:g}|{key(q[1], q[2])}', {})]
-                if not miss:
-                    continue
-                t0, cell = time.time(), Cell(rm, fs, k)
-                for f, par, v, s, x, _ in miss:
-                    out.setdefault(f'{f:g}|{key(par, v)}', {})[cid] = wiener(cell, s, x)
-                del cell
-                torch.cuda.empty_cache()
-                save('grid', out)
-                print(f'grid wind x{k:.2f} rMod {rm:.0f} {fs:.0f} Hz: {len(miss)} in {time.time() - t0:.0f} s', flush=True)
-
-
 def reopt(cell, s, x, kind):
-    """residual variance of the controller re-optimised in this cell (see run_reopt); inf = OG runaway."""
-    M, r2 = np.log(np.arange(E.NMODES) + 1), wiener(cell, s, x)
+    """per-mode variances of the controller re-optimised in this cell (see run_reopt); inf = OG runaway."""
+    M, (J, w2), c = np.log(np.arange(E.NMODES) + 1), wiener(cell, s, x, full=True), None
+    r2 = float(np.sum(J))
+    if not np.isfinite(r2):
+        return np.inf
     top = float(cell.loop(s, x, np.ones(E.NMODES)).var_phi.sum())
     for it in range(12):
         if r2 > 0.5 * top:
             return np.inf
-        old, og = r2, og_of(cell.rm, s, r2)
-        c = cell.loop(s, x, og, modes=E.SUBM).optimize(kind)
+        old, og = r2, og_at(cell.rm, s, w2)
+        c = cell.loop(s, x, og, modes=E.SUBM).optimize(kind, start=c)
         Jb = cell.loop(s, x, og).bound('siso')['J']
-        r2 = float((Jb * np.exp(np.interp(M, M[E.SUBM], np.log(c.J / Jb[E.SUBM])))).sum())
-        if it and abs(r2 / old - 1) < 0.01:
-            return r2
+        J = Jb * np.exp(np.interp(M, M[E.SUBM], np.log(c.J / Jb[E.SUBM])))
+        r2, w2 = float(J.sum()), LL.mode_weighted(J)
+        if it and abs(r2 / old - 1) < 2e-3:
+            return J
     return np.nan
 
 
 def run_reopt(flux):
-    """leaky / IIR2 re-optimised at the new condition (48 modes, interpolated ratio to Wiener, OG fixed point to 1 %)."""
+    """leaky / IIR2 re-optimised at the new condition (48 modes, interpolated ratio to Wiener, OG fixed point to 0.2 %)."""
     rm, fs = nominal(flux)
     out = load(f'reopt_{flux:g}')
-    for par, v, s, x, k in conditions(flux, RE):
+    for par, v, s, x, k in conditions(flux, **RE):
         q = key(par, v)
         if q in out:
             continue
         t0, cell, r = time.time(), Cell(rm, fs, k), {}
         for kind in KINDS:
-            r[kind] = reopt(cell, s, x, kind)
+            r[kind] = float(np.sum(reopt(cell, s, x, kind)))
         out[q] = r
         save(f'reopt_{flux:g}', out)
         torch.cuda.empty_cache()
         print(f'reopt {flux:g} e- {q}: {np.sqrt(r["leaky"]):.2f} {np.sqrt(r["iir2"]):.2f} nm, {time.time() - t0:.0f} s', flush=True)
-
 
 
 def check():
@@ -342,16 +339,14 @@ def check():
                 P = fits.getdata(E.pcim_file(rm, s, c)).astype(float)[:, :E.NMODES]
                 dev = np.abs(np.einsum('ij,ji->i', R, P) / og - 1).max()
                 bad += bool(og.min() < 0.05 or og.max() > 1 or dev > 1e-3)
-        for s in SEE:
-            L = og_table(rm, s)[1]
-            if L.max() > 0 or (np.diff(L.mean(1)) > 0).any():
-                bad += 1
-                print(f'  OG at {s}" rMod {rm:.0f}: unphysical interpolation', np.exp(L.mean(1)).round(3), np.exp(L.max()))
-        m = np.array([og_table(rm, s)[1].mean(1) for s in SEE])
-        bad += bool((np.diff(m, axis=0) > 0).any())
-        print(f'rMod {rm:.0f}: mean OG at level 0.99, seeing {SEE[0]}..{SEE[-1]}":', np.exp(m[:, 1]).round(3))
+        y = np.linspace(0, 65, 14) ** 2                                      # calibrated range of w2 / s^(5/3)
+        L = np.array([[np.log(og_at(rm, s, v * s ** (5 / 3))) for v in y] for s in SEE])      # seeing, residual, mode
+        if L.max() > 0 or (np.diff(L.mean(2), axis=0) > 0).any() or (np.diff(L.mean(2), axis=1) > 0).any():
+            bad += 1
+            print(f'  rMod {rm:.0f}: unphysical interpolation')
+        print(f'rMod {rm:.0f}: mean OG at 30 nm x s^(5/6), seeing {SEE[0]}..{SEE[-1]}":', np.exp(L[:, 6].mean(1)).round(3))
     print('OG problems:', bad)
-    for x in (1.0, 100.0):
+    for x in (0.1, 100.0):
         rm, fs = nominal(x)
         c = Cell(rm, fs)
         for s in (1.0, 1.5, 2.0):
@@ -359,7 +354,8 @@ def check():
             print(f'{x:g} e- {s}" wiener: here {np.sqrt(wiener(c, s, x)):.3f}, eb_ekarus {np.sqrt(ref):.3f} nm')
         ct, og, r2 = controller(x, 'iir2')
         print(f'{x:g} e- iir2 nominal: here {np.sqrt(frozen(c, ct, NOM_S, x)):.3f}, eb_ekarus {np.sqrt(r2):.3f} nm')
-        a = float(E.loop(rm, NOM_S, fs, og, E.noise0(rm, NOM_S, x, fs, CAM) / og ** 2, wind_scale=2.0).cost(ct).sum())
+        a = float(C.Loop(E.spectra(rm), fs, E.delay(fs), alias_var=E.alias_var(rm, NOM_S), alias_og=E.og_perfect(rm, NOM_S), r0=A.r0_from_seeing(NOM_S),
+                         noise=E.noise0(rm, NOM_S, x, fs, CAM) / og ** 2, wind_scale=2.0).cost(ct).sum())
         b = float(Cell(rm, fs, 2.0).loop(NOM_S, x, og).cost(ct).sum())
         print(f'{x:g} e- iir2 wind x2 at fixed OG: Cell {np.sqrt(b):.4f}, C.Loop {np.sqrt(a):.4f} nm')
 
@@ -370,8 +366,8 @@ XL = dict(seeing='Seeing [arcsec]', flux='Flux / nominal', wind='Wind speed / no
 TI = dict(seeing='Seeing', flux='Flux', wind='Wind speed', ogest='OG estimate error', ogtrue='True OG change')
 
 
-def series(fr, par, q, fmax=None):
-    k = [a for a in fr if a.startswith(par + '|') and not (fmax and float(a.split('|')[1]) > fmax)]
+def series(fr, par, q):
+    k = [a for a in fr if a.startswith(par + '|')]
     k.sort(key=lambda a: float(a.split('|')[1]))
     return np.array([float(a.split('|')[1]) for a in k]), np.array([fr[a].get(q, np.nan) for a in k], float), k
 
@@ -379,11 +375,9 @@ def series(fr, par, q, fmax=None):
 def plot():
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, NullFormatter, FixedLocator
-    grid = load('grid')
     FR = {f: load(f'frozen_{f:g}') for f in FLUXES}
     RO = {f: load(f'reopt_{f:g}') for f in FLUXES}
-    best = lambda f, k: min(grid[f'{f:g}|{k}'].items(), key=lambda a: a[1])
-    ticks = dict(seeing=(0.8, 1, 1.5, 2, 2.5), flux=(0.03, 0.1, 0.3, 1, 3, 10), wind=(0.33, 0.5, 1, 2, 3),
+    ticks = dict(seeing=(1, 1.2, 1.5, 2), flux=(0.1, 0.25, 0.5, 1, 2, 4, 10), wind=(0.5, 0.7, 1, 1.5, 2),
                  ogest=(0.5, 0.7, 1, 1.4, 2), ogtrue=(0.5, 0.7, 1, 1.4))
     num = FuncFormatter(lambda v, _: f'{v:g}')
 
@@ -395,13 +389,7 @@ def plot():
                 a, fr = ax[i, j], FR[f]
                 x, w, ks = series(fr, p, 'wiener')
                 y = lambda v, ref=w: np.sqrt(v / ref) if ratio else np.sqrt(v)
-                if p == 'seeing':
-                    for lo, hi in ((0.78, 1.0), (2.0, 2.56)):
-                        a.axvspan(lo, hi, color='#000000', alpha=0.06, lw=0)
-                a.plot(x, y(w), color=S.CTRL['wiener'], lw=1.6, label='Wiener, nominal rMod and fs')
-                if p in ('seeing', 'flux', 'wind'):
-                    a.plot(x, y(np.array([best(f, k)[1] for k in ks])), ':', color=S.CTRL['wiener'], lw=1.8,
-                           label='Wiener, re-optimised rMod and fs')
+                a.plot(x, y(w), color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
                 for q in KINDS:
                     _, v, _ = series(fr, p, q)
                     a.plot(x, y(np.where(np.isfinite(v), v, np.nan)), '-o', ms=3, color=S.CTRL[q], label=f'{S.NAME[q]}, frozen')
@@ -432,13 +420,13 @@ def plot():
             ax[i, 0].set_ylabel(f'{f:g} e$^-$/ms/subap\nrMod {n["rmod"]:.0f}, {n["fs"]:.0f} Hz\n'
                                 + ('residual / Wiener' if ratio else 'in-band residual [nm]'))
             if ratio:
-                ax[i, 0].set_ylim(0.8, 3)
+                ax[i, 0].set_ylim(0.95, 2)
             else:
                 ax[i, 0].set_yscale('log')
                 hi = max(np.sqrt(max(series(fr, p, q)[1][np.isfinite(series(fr, p, q)[1])].max() for q in KINDS))
                          for p in ('seeing', 'flux', 'wind') if p in pars) if 'seeing' in pars else None
                 if hi:
-                    ax[i, 0].set_ylim(0.9 * min(np.sqrt(best(f, k)[1]) for p in pars if p != 'ogest'
+                    ax[i, 0].set_ylim(0.9 * min(np.sqrt(fr[k]['wiener']) for p in pars if p != 'ogest'
                                                 for k in series(fr, p, 'wiener')[2]), 1.1 * hi)
                 ax[i, 0].yaxis.set_major_locator(plt.LogLocator(subs=(1, 2, 5)))
                 ax[i, 0].yaxis.set_major_formatter(num)
@@ -456,15 +444,15 @@ def plot():
         figure(('ogest', 'ogtrue'), True, 'sensitivity_og')
     with open(f'{OUT}/sensitivity.csv', 'w') as fh:
         w = csv.writer(fh)
-        w.writerow('flux_e parameter value wiener_nm wiener_reopt_nm reopt_rmod_fs leaky_nm iir2_nm leaky_reopt_nm '
-                   'iir2_reopt_nm leaky_linear_stable iir2_linear_stable fitting_nm'.split())
+        w.writerow('flux_e parameter value wiener_nm leaky_nm iir2_nm leaky_reopt_nm '
+                   'iir2_reopt_nm leaky_loss_pct iir2_loss_pct leaky_linear_stable iir2_linear_stable fitting_nm'.split())
         for f in FLUXES:
             for p in (*main, 'ogtrue'):
                 for x, k in zip(*series(FR[f], p, 'wiener')[::2]):
-                    d, r, o = FR[f][k], RO[f].get(k, {}), not p.startswith('og')
-                    b = best(f, k) if o else ('', np.nan)
-                    w.writerow([f, p, x, *(f'{np.sqrt(v):.3f}' for v in (d['wiener'], b[1])), b[0],
-                                *(f'{np.sqrt(v):.3f}' for v in (d['leaky'], d['iir2'], r.get('leaky', np.nan), r.get('iir2', np.nan))),
+                    d, r = FR[f][k], RO[f].get(k, {})
+                    w.writerow([f, p, x, *(f'{np.sqrt(v):.3f}' for v in (d['wiener'], d['leaky'], d['iir2'], r.get('leaky', np.nan), r.get('iir2', np.nan))),
+                                # frozen / re-optimised; a wrong OG estimate: re-optimised = the nominal controller
+                                *(f'{100 * (np.sqrt(d[q] / (FR[f][key("ogest", 1.0)][q] if p == "ogest" else r.get(q, np.nan))) - 1):.2f}' for q in KINDS),
                                 d.get('leaky_lin', ''), d.get('iir2_lin', ''),
                                 f'{np.sqrt(E.fitting(x if p == "seeing" else NOM_S)):.2f}'])
     print('saved', OUT)
@@ -477,4 +465,4 @@ if __name__ == '__main__':
         for f_ in fl:
             dict(frozen=run_frozen, reopt=run_reopt)[stage](f_)
     else:
-        dict(check=check, grid=run_grid, plot=plot)[stage]()
+        dict(check=check, plot=plot)[stage]()

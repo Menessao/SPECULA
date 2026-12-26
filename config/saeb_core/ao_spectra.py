@@ -417,6 +417,9 @@ def wfs_maps(py, modes, mask, M, lam_nm, scint=False):
     return A, E, Rec
 
 
+FFT_BYTES = 2.5e9        # Fourier maps of one group of modes on the GPU (peak about 4x); any value gives the same spectra
+
+
 def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=False,
             pad=8, pad_block=6, dnu_block=0.2, verbose=True):
     """Nominal modal spectra. atm: atmosphere() dict or yml path; pyramid: dict(yml,
@@ -469,7 +472,7 @@ def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=
         return resp
 
     S = {k: [] for k in list(PAIRS)[:3 if not scint else 6]}
-    mc = max(1, int(2.5e9 / (8 * (pad * n) ** 2 * nch)))
+    mc = max(1, int(FFT_BYTES / (8 * (pad * n) ** 2 * nch)))
     for m0 in range(0, n_modes, mc):
         m1 = min(n_modes, m0 + mc)
         ch = [modes[m0:m1], A[m0:m1]] + ([E[m0:m1]] if scint else [])

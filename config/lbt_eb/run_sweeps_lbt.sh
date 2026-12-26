@@ -21,4 +21,5 @@ for c in $C; do
   grep -lE 'Traceback|OutOfMemory' $R/$c/*.log | sed 's/^/ERROR in /'
 done
 AO_DEVICE=cuda:$GPU $PY eb_lbt.py --side $SIDE sr $C
+AO_DEVICE=cuda:$GPU $PY eb_lbt.py --side $SIDE best_binning $C
 echo "ALL DONE $SIDE $(date)"

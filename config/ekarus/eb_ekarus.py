@@ -9,10 +9,11 @@ usage (from config/ekarus, specula env; AO_DEVICE=cuda:N picks the GPU):
   python eb_ekarus.py [options] best KIND SEEING     # exact all-mode residuals + term split at the optima
   python eb_ekarus.py [options] plot                 # figures + table of one configuration
   python eb_ekarus.py compare 40x40_350modes 20x20_220modes ...   # totals of several configurations
+  python eb_ekarus.py best_binning 40x40_350modes ...      # error terms and best settings with the best sampling at every flux
   python eb_ekarus.py [--throughput 0.1 --band-center 750 --bandwidth 300 --diameter 1.82 --obstruction 0.33
                        --sr-wavelength 650] sr 40x40_350modes 20x20_220modes   # SR vs guide-star magnitude (Vega)
   bash run_eb_ekarus.sh NSUB NMODES [GPU_A GPU_B]     # the same as 'run', parallel on two GPUs
-options: --nsub 40 --nmodes 350 --seeings 1 1.5 2 --rmods 0 1 2 3 4 5 --fs 100 200 500 750 1000 1200 1400
+options: --nsub 40 --nmodes 350 --seeings 1 1.5 2 --rmods 3 4 5 --fs 100 200 500 750 1000 1200 1400
          --flux-e ... (photoelectrons per ms per subap; default 0.01 ... 1000 in half decades + the m = 0 flux)
          --latency 1e-3 --phot-per-e 1 --kinds ...
 Every stage is resumable and caches every design (search_*.json): extending a grid only computes the new points. The
@@ -30,6 +31,10 @@ Model (= saeb_figures.py, the SAEB deck):
   flux like rMod and fs: 'em600' (gain 600: RON 0.4 e-, excess noise F^2 = 2 on the photon-noise variance) or 'g1'
   (gain 1: RON 80 e-, no excess noise; not designed where its noise is larger on every mode: exact, the optimal residual
   cannot be smaller).
+- the EMCCD gain is 600 at every flux: at gain 1 the 80 e- read noise loses below ~6400 e-/pixel/frame, never reached here;
+  the saturation of the detector is not modelled (it would lower the gain on bright stars).
+- the grid starts at rMod 3 (user, 2026-12-26); --rmods can still add smaller ones. rMod 0 is wrong in this budget: the budget misses a large residual of the unmodulated pyramid that the SPECULA
+  loops show (ekarus 40x40, 1.5" and 2.0" at 1000 phot/ms/subap: 74 and 121 nm in band, 60 and 77 at rMod 2), so its optima at rMod 0 were wrong.
 - aliasing: calibrated power per mode (SPECULA, that rMod and seeing) x spectral shape of the linear pyramid model,
   divided once by the OG of the perfect-correction level (the condition of that calibration), not by the loop OG.
 - optical gains: fixed point residual <-> OG between the calibrated levels of levels.py (ln OG linear in the mode-weighted residual sum (j / N) sigma_j^2);
@@ -59,6 +64,7 @@ from sampling import check_sampling
 import saeb_figures as S
 from levels import CALIB_LEVELS as GRID_LEVELS   # perfect correction + closed loops (saeb_core/loop_levels.py)
 import loop_levels as LL
+import eb_figures as F
 from specula.mmlib.utils import seeing_tag
 from specula.mmlib.save_correction_vector import level_tag
 
@@ -72,7 +78,7 @@ cal = S.cal
 # configuration (set by configure())
 N, NMODES, LAT, PHOT_PER_E = 40, 350, 1e-3, 1.0
 SEEINGS = (1.0, 1.5, 2.0)
-RMODS = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0)
+RMODS = (3.0, 4.0, 5.0)
 FSS = (100.0, 200.0, 500.0, 750.0, 1000.0, 1200.0, 1400.0)
 FLUX = PHOT_PER_E * np.logspace(-2, 3, 11)
 OUT, SUBM = None, None
@@ -96,15 +102,13 @@ def configure(nsub=40, nmodes=350, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=
         old = json.load(open(f))
         if check and {k: old.get(k) for k in phys} != json.loads(json.dumps(phys)):
             raise SystemExit(f'{f}: physical parameters {old} differ from {phys}: use another --root or delete the results')
-    json.dump(dict(phys, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=list(FLUX / PHOT_PER_E)), open(f, 'w'), indent=1)
+    tmp = f'{f}.{os.getpid()}'
+    json.dump(dict(phys, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=list(FLUX / PHOT_PER_E)), open(tmp, 'w'), indent=1)
+    os.replace(tmp, f)                   # atomic: the parallel jobs read this file
 
 
 def delay(fs):
     return 1.0 + LAT * fs
-
-
-def flux_label():
-    return 'Incident flux [phot/ms/subap$_{40×40}$]'
 
 
 # ------------------------------------------------------------------------------------------------ inputs
@@ -464,69 +468,28 @@ def _og_flag(d, cfg, rm, s, r2):
     return '?'
 
 
-STYLE = dict(wiener=dict(ls='--', marker='o'), leaky=dict(ls='-', marker='^'), iir2=dict(ls='-', marker='s'))
-
-
-def _log_axes(a):
-    a.set_xscale('log')
-    a.set_yscale('log')
-    a.yaxis.set_major_formatter(S.matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}'))
-    a.yaxis.set_minor_formatter(S.matplotlib.ticker.FuncFormatter(lambda v, _: f'{v:g}' if f'{v:.0e}'[0] in '25' else ''))
-
-
 def plot():
-    import matplotlib.pyplot as plt
-    tb, cfg = table()
-    see = sorted(tb, key=float)
-    terms = (('total', 'k'), ('fitting', S.MB), ('lag', S.MO), ('aliasing', S.MY), ('noise', S.MP))
-    sub = (f'ekarus {N}×{N}, {NMODES} modes; best rMod, frame rate and EMCCD setting per flux and controller; '
+    tb, _ = table()
+    sub = (f'ekarus {N}×{N}, {NMODES} modes; best rMod and frame rate per flux and controller, EMCCD gain 600; '
            f'delay 1 frame + {LAT * 1e3:g} ms, {PHOT_PER_E:g} phot/e$^-$  (×: OG extrapolated above the calibrated residuals)')
-    f, ax = S.fig_mm(200, 105, 2, len(see), sharex=True, sharey='row', squeeze=False)
-    for c, s in enumerate(see):
-        d = tb[s]
-        for kind in ('leaky', 'iir2', 'wiener'):
-            r = d.get(kind, [])
-            x, y = np.array([q['flux'] for q in r]), np.array([q['total'] for q in r])
-            ax[0, c].plot(x, y, color=S.CTRL[kind], ms=3.5, label=S.NAME[kind], **STYLE[kind])
-            ex = np.array([q['og_extrap'] == 'above' for q in r], bool)
-            if ex.any():
-                ax[0, c].plot(x[ex], y[ex], 'x', color='k', ms=6, zorder=5)
-        r = d.get('iir2', [])
-        for key, col in terms:
-            ax[1, c].plot([q['flux'] for q in r], [q[key] for q in r], color=col, lw=1.6 if key == 'total' else 1.1,
-                          marker='.', ms=4, label=key)
-        ax[0, c].set_title(f'seeing {float(s):g}″')
-        ax[1, c].set_xlabel(flux_label())
-        for a in ax[:, c]:
-            _log_axes(a)
-    ax[0, 0].set_ylabel('Total residual [nm rms]')
-    ax[1, 0].set_ylabel('IIR2 terms [nm rms]')
-    ax[0, 0].legend(loc='upper right')
-    ax[1, 0].legend(loc='lower left', ncol=2)
-    f.suptitle(sub, fontsize=8, color=S.GREY)
-    f.savefig(f'{OUT}/eb_budget.png')
-    f.savefig(f'{OUT}/eb_budget.pdf')
-    plt.close(f)
-    f, ax = S.fig_mm(200, 95, 3, len(see), sharex=True, sharey='row', squeeze=False)
-    for c, s in enumerate(see):
-        for kind in ('leaky', 'iir2', 'wiener'):
-            r = tb[s].get(kind, [])
-            x = [q['flux'] for q in r]
-            kw = dict(color=S.CTRL[kind], ms=3.5, label=S.NAME[kind], alpha=1.0 if kind == 'iir2' else 0.5,
-                      lw=1.6 if kind == 'iir2' else 0.9, **STYLE[kind])
-            ax[0, c].plot(x, [q['rmod'] for q in r], **kw)
-            ax[1, c].plot(x, [q['fs'] for q in r], **kw)
-            ax[2, c].plot(x, [1 if q['camera'] == 'g1' else 600 for q in r], **kw)
-        ax[0, c].set_title(f'seeing {float(s):g}″')
-        ax[2, c].set(xscale='log', xlabel=flux_label())
-    ax[0, 0].set(ylabel='best rMod [λ/D]', yticks=RMODS)
-    ax[1, 0].set(ylabel='best frame rate [Hz]', yticks=[v for v in FSS if v >= 200])
-    ax[2, 0].set(ylabel='EMCCD gain', yscale='log', yticks=[1, 600], yticklabels=['1', '600'], ylim=(0.5, 1500))
-    ax[0, 0].legend(loc='upper right')
-    f.suptitle(sub, fontsize=8, color=S.GREY)
-    f.savefig(f'{OUT}/eb_best.png')
-    plt.close(f)
+    F.budget_figures(tb, S, sub, f'{OUT}/eb_', RMODS, FSS)
     print('saved', OUT, flush=True)
+
+
+def best_binning(names):
+    """eb_budget / eb_best figures and table with the best of several configurations (sampling and modes, fine to coarse) at
+    every flux, seeing and controller: ROOT/best_binning_*."""
+    tabs, cfgs = {}, {}
+    for n in names:
+        tabs[n], cfgs[n] = table(f'{ROOT}/{n}')
+    tb = F.best_binning(tabs)
+    F.write(tb, f'{ROOT}/best_binning', KINDS)
+    c = cfgs[names[0]]
+    sub = (f'ekarus; best sampling, rMod and frame rate per flux and controller, EMCCD gain 600; delay 1 frame + '
+           f'{c["latency"] * 1e3:g} ms, {c["phot_per_e"]:g} phot/e$^-$  (×: OG extrapolated above the calibrated residuals)')
+    F.budget_figures(tb, S, sub, f'{ROOT}/best_binning_', sorted({r for c in cfgs.values() for r in c['rmods']}),
+                     sorted({v for c in cfgs.values() for v in c['fs']}), configs=list(names))
+    print('saved', f'{ROOT}/best_binning_*', flush=True)
 
 
 def compare(names, kinds=('iir2', 'wiener')):
@@ -541,9 +504,9 @@ def compare(names, kinds=('iir2', 'wiener')):
             for kind in kinds:
                 r = t.get(s, {}).get(kind, [])
                 ax[0, c].plot([q['flux'] for q in r], [q['total'] for q in r], color=col, ms=3.5,
-                              label=f'{n}, {S.NAME[kind]}', **STYLE[kind])
-        ax[0, c].set(title=f'seeing {float(s):g}″', xlabel=flux_label())
-        _log_axes(ax[0, c])
+                              label=f'{n}, {S.NAME[kind]}', **F.STYLE[kind])
+        ax[0, c].set(title=f'seeing {float(s):g}″', xlabel=F.FLUX)
+        F.log_axes(ax[0, c])
     ax[0, 0].set_ylabel('Total residual [nm rms]')
     ax[0, -1].legend(loc='upper right', fontsize=7.5)
     f.savefig(f'{ROOT}/compare_{"_vs_".join(names)}.png')
@@ -645,11 +608,13 @@ def main(argv=None):
     p.add_argument('--kinds', nargs='+', default=KINDS)
     for k, v in PHOT.items():
         p.add_argument('--' + k.replace('_', '-'), type=float, default=None, help=f'sr stage (default {v})')
-    p.add_argument('stage', choices=('run', 'spectra', 'search', 'best', 'plot', 'compare', 'sr'))
+    p.add_argument('stage', choices=('run', 'spectra', 'search', 'best', 'plot', 'compare', 'best_binning', 'sr'))
     p.add_argument('args', nargs='*')
     a = p.parse_args(argv)
     if a.stage == 'compare':
         return compare(a.args)
+    if a.stage == 'best_binning':
+        return best_binning(a.args)
     if a.stage == 'sr':
         return sr_vs_mag(a.args, a.kinds, **{k: getattr(a, k) for k in PHOT})
     flux_e = a.flux_e or default_flux_e(a.phot_per_e, **{k: getattr(a, k) for k in PHOT})

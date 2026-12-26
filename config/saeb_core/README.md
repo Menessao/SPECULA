@@ -35,7 +35,8 @@ variances). The per-mode variances `J` [nm^2] are kept because they add up over 
 | `ao_control.py` | `Loop`, bounds, plant, `optimize` (leaky / IIR), `optimize_fir` (AR / VAR), `cost`, `sweep`, `rms` |
 | `loop_levels.py`, `loop_phase.py`, `fine_atmo.py` | optical gains around the residual of SPECULA closed loops (see below) |
 | `og_pca.py` | check (`check`) and PCA figures of the calibrated optical gains |
-| `run_all.sh` | all the budgets, detached: LBT dx and sx, then ekarus |
+| `eb_figures.py` | error-term and best-setting figures of the budgets, for one sampling or with the best sampling at every flux |
+| `run_all.sh` | all the budgets, detached: LBT dx then ekarus on GPU 0, LBT sx on GPU 1 |
 | `sampling.py` | warning when the pupil grid samples r0 below Nyquist |
 | `wiener_bound.py`, `sd_model.py` | references (unchanged) |
 | `tests/` | validation on the ekarus products: `pytest tests` (tests 1-6, about 3 min on one GPU); `tests/wiener_bound_verify.py` (test 7, brute-force script, ~10 min) |
@@ -54,7 +55,9 @@ In `config/ekarus` (instrument-specific): `ekarus_setup.py` (`ekarus()`, `budget
 - Pokes (`loop_phase.poke_patterns`): the first 24 modes one at a time, the others together with orthogonal signs, 64 patterns per phase:
   7x fewer steps at 600 modes. Against one mode at a time on the same phases: 0.5-0.6 % rms (2 % max) at rMod 2-3, 2.5 % rms (17 % max,
   0.01 absolute) at rMod 0, 1.3", 0.01 e-, where the OG is 0.15. The calibration of 2026-12-25 used one mode at a time.
-- Open: bright rMod 0 loops leave 1.4-2.2x the residual of the budget; do not trust an rMod 0 optimum for bright stars.
+- rMod 0 is not in the grid of the budgets (user, 2026-12-25): its closed loops leave far more than the budget (LBT dx 40x40, 1.0", 10
+  phot/ms/subap, leaky with the production OG: 136 nm in band instead of 80; at rMod 2 87 instead of 82). Cause open, probably the
+  saturation of the unmodulated pyramid. Its optical gains stay calibrated. The ekarus grid starts at rMod 3 (user, 2026-12-26), the LBT one at 2.
 
 ## Conventions
 - OPD in nm; KL modes 1 nm rms each (coefficient = pupil mean of map x phase); r0 at 500 nm along the line of

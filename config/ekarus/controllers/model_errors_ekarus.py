@@ -1,29 +1,32 @@
 """
-Sensitivity of the nominal leaky / IIR2 controllers to errors of the turbulence model (companion of sensitivity_ekarus.py:
-same nominal designs, OG tracked, frozen controllers vs re-optimised ones vs the Wiener bound of the true model).
+Sensitivity of the nominal leaky / IIR2 controllers to errors of the spectra (companion of sensitivity_ekarus.py: same nominal
+designs, OG tracked, frozen controllers vs re-optimised ones vs the Wiener bound of the true spectra), rMod 3, all its fluxes.
 
 usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
-  python model_errors_ekarus.py library RMOD   # single-layer spectra, 10 m/s, for all the wind directions needed
-  python model_errors_ekarus.py run FLUX       # all the cases of one flux (10 or 1000)
-  python model_errors_ekarus.py outer FLUX     # outer scale, low orders only
-  python model_errors_ekarus.py plot
-STATUS 2026-12-20: run for 10 and 1000 e-; 1000 e- dropped, plot now draws 10 e- only but has not been rerun or checked
-(the figures on disk still include 1000 e-). 100 e- was never run.
-Frozen flow: S(nu) = sum over layers and velocities of w S1(nu V1 / V; direction) V1 / V, so every case below is a mixture of
-the library spectra S1 (pp and aa). Cases, at fixed seeing AND effective wind speed V_eff = (sum w V^(5/3))^(3/5) (all the
-speeds rescaled by one factor), except the dome:
+  python model_errors_ekarus.py library           # single-layer spectra, 10 m/s, for all the wind directions needed
+  python model_errors_ekarus.py run [CASE ...]    # all the values and fluxes of the cases (resumable, one file per case)
+  python model_errors_ekarus.py plot              # figures and model_errors.csv
+Cases, all at the nominal seeing (1.5") except the dome. Frozen flow: S(nu) = sum over layers and velocities of w S1(nu V1 / V;
+direction) V1 / V, mixture of the library spectra S1 (pp and aa). The first three keep the effective wind speed
+V_eff = (sum w V^(5/3))^(3/5) (all the speeds rescaled by one factor):
 - spread:  log-normal speed spread of every layer, sigma(ln V);
 - boiling: every layer = Gaussian cloud of velocity vectors, sigma_V / V per axis (speed and direction);
 - jet:     Cn2 of the 16-34 m/s layers x the value, profile renormalised;
-- profile: random Cn2 profiles, every layer fraction x exp(0.7 N(0, 1)), renormalised;
 - dome:    extra layer, 0.5 m/s, L0 = 0.57 m, that fraction of the Cn2 ON TOP of the 1.5" (aliasing, noise and OG at the
            equivalent seeing 1.5 (1 + w)^(3/5));
-- alias:   aliasing spectrum alone stretched in frequency by the value, at constant power; turbulence untouched.
+- outer:   outer scale of all the layers [m], same r0 (nominal 25 m);
+- scint:   Fresnel filtering cos^2(pi lambda h f^2) of the phase and aliasing spectra, layer heights x the value (nominal: none).
+           Spectrum only (user, 2026-12-26): no amplitude-induced error, OG, flux and noise unchanged;
+- alias:   aliasing spectrum alone stretched in frequency by the value (cutoff ratio to the turbulence), same power;
+- slope_pp, slope_aa, slope_both: roll-off nu^-p of turbulence, aliasing, both, instead of the nominal ~ nu^(-17/3): spectrum
+           x (nu / nu_c)^(17/3 - p) above the cutoff nu_c of each mode (95 % of int nu S), same variance per mode (user, 2026-12-26).
 """
+import csv
+import json
 import os
 import sys
-import json
 import time
+from contextlib import contextmanager
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # modules of config/ekarus
 import numpy as np
 import torch
@@ -36,12 +39,14 @@ import eb_ekarus as E
 import sensitivity_ekarus as Q
 
 OUT = f'{Q.OUT}/model_errors'
-V1, SEE, FLUXES = 10.0, Q.NOM_S, (10.0,)
-DTH = 2.5
-CASES = dict(spread=(0.15, 0.3, 0.5), boiling=(0.1, 0.2, 0.35, 0.5), jet=(0.0, 0.5, 2.0, 3.0), dome=(0.1, 0.3, 0.6),
-             alias=(0.5, 0.7, 0.85, 1.2, 1.4, 2.0), profile=tuple(range(1, 11)))
-L0S = (10.0, 15.0, 25.0, 50.0, 100.0)
+V1, SEE, DTH = 10.0, Q.NOM_S, 2.5
 VDOME, LDOME = 0.5, 0.57
+P0, P = 17 / 3, (11 / 3, 8 / 3)
+CASES = dict(spread=(0.15, 0.3, 0.5), boiling=(0.1, 0.2, 0.35, 0.5), jet=(0.0, 0.5, 2.0, 3.0), dome=(0.1, 0.3, 0.6),
+             outer=(10.0, 15.0, 50.0, 100.0), scint=(1.0, 2.0, 3.0), alias=(0.5, 0.7, 0.85, 1.2, 1.4, 2.0),
+             slope_pp=P, slope_aa=P, slope_both=P)
+NOMINAL = dict(jet=1.0, outer=25.0, alias=1.0, slope_pp=P0, slope_aa=P0, slope_both=P0)      # value of the nominal model (0: the others)
+LOW = 10                                                                   # low modes of the csv
 
 
 def nominal_atm():
@@ -49,48 +54,64 @@ def nominal_atm():
     return np.array(a['frac']), np.array(a['v']), np.array(a['theta'])
 
 
-# ------------------------------------------------------------------------------------------------ library
+# ------------------------------------------------------------------------------------------------ spectra
+@contextmanager
+def shared_maps(fft_bytes):
+    """the pyramid maps do not depend on the atmosphere: computed once in the block"""
+    maps, size, memo = A.wfs_maps, A.FFT_BYTES, {}
+    A.wfs_maps = lambda *a: memo.get(a[-1]) or memo.setdefault(a[-1], maps(*a))          # a[-1]: scint
+    A.FFT_BYTES = fft_bytes
+    try:
+        yield
+    finally:
+        A.wfs_maps, A.FFT_BYTES = maps, size
+
+
 def directions():
     """nominal directions (exact) and a grid for boiling; auto-spectra are the same at theta and theta + 180 deg."""
     return np.concatenate([np.unique(np.round(nominal_atm()[2] % 180, 6)), np.arange(0, 180, DTH)])
 
 
-def build_library(rm):
-    sp, th = E.spectra(rm), directions()
+def build_library():
+    sp, th = E.spectra(Q.RMOD), directions()
     one = dict(frac=[1.0], v=[V1], h=[0.0], beta=[11 / 3], n_block=0, verbose=False)
     pp, aa = [], []
-    for i, t in enumerate(th):
-        s = sp.regenerate(theta=[float(t)], L0l=[25.0], **one)
-        pp.append(s.S['pp']), aa.append(s.S['aa'])
-        if i % 10 == 0:
-            print(f'rMod {rm:.0f} direction {i + 1}/{len(th)}', flush=True)
-    d = sp.regenerate(theta=[0.0], L0l=[LDOME], **one)
-    np.savez(f'{OUT}/library_rmod{rm:.0f}.npz', nu=s.nu, pp=np.array(pp), aa=np.array(aa), nud=d.nu, ppd=d.S['pp'], aad=d.S['aa'])
+    with shared_maps(8e8):
+        for i, t in enumerate(th):
+            s = sp.regenerate(theta=[float(t)], L0l=[25.0], **one)
+            pp.append(s.S['pp']), aa.append(s.S['aa'])
+            if i % 10 == 0:
+                print(f'direction {i + 1}/{len(th)}', flush=True)
+        d = sp.regenerate(theta=[0.0], L0l=[LDOME], **one)
+    np.savez(f'{OUT}/library_rmod{Q.RMOD:.0f}.npz', nu=s.nu, pp=np.array(pp), aa=np.array(aa), nud=d.nu, ppd=d.S['pp'], aad=d.S['aa'])
 
 
 class Library:
-    def __init__(self, rm):
-        d = np.load(f'{OUT}/library_rmod{rm:.0f}.npz')
-        t = lambda x: torch.as_tensor(x.astype(x.dtype.newbyteorder('=')), device=bk.DEV64)
+    def __init__(self):
+        d = np.load(f'{OUT}/library_rmod{Q.RMOD:.0f}.npz')
+        t = lambda x: torch.as_tensor(x.astype(x.dtype.newbyteorder('=')))      # host memory
         self.S, self.dnu = (t(d['pp']), t(d['aa'])), float(d['nu'][1])
         self.D, self.dnud = (t(d['ppd']), t(d['aad'])), float(d['nud'][1])
-        self.nu = np.array(E.spectra(rm).nu, dtype=float)
+        self.ref, self.th = E.spectra(Q.RMOD), directions()
+        self.nu = np.array(self.ref.nu, dtype=float)
         self.x = bk.t(self.nu, bk.F64, bk.DEV64)
-        self.th, self.ref = directions(), E.spectra(rm)
 
     def mix(self, parts, dome=0.0):
         """parts: list of (speed, weights over the directions); dome: fraction on top of the total."""
-        S_ = [torch.zeros((E.NMODES, len(self.nu)), dtype=bk.F64, device=bk.DEV64) for _ in range(2)]
-        for v, w in parts:
-            i = np.flatnonzero(w)
-            w_ = torch.as_tensor(w[i], dtype=torch.float32, device=bk.DEV64)
-            for out, s in zip(S_, self.S):
-                m = torch.einsum('d,dmn->mn', w_, s[torch.as_tensor(i, device=bk.DEV64)]).double()
-                out += C._interp(m, self.dnu, self.x * V1 / v) * (V1 / v)
-        if dome:
-            for out, s in zip(S_, self.D):
-                out += dome * C._interp(s.double(), self.dnud, self.x * V1 / VDOME) * (V1 / VDOME)
-        return A.ModalSpectra(self.nu, dict(pp=bk.n(S_[0]), aa=bk.n(S_[1])), params=self.ref.params)
+        S_ = [[], []]
+        for m0 in range(0, E.NMODES, 50):                                   # groups of modes: ~2 GB on the GPU
+            for out, s, d in zip(S_, self.S, self.D):
+                s = s[:, m0:m0 + 50].to(bk.DEV64)
+                o = torch.zeros((s.shape[1], len(self.nu)), dtype=bk.F64, device=bk.DEV64)
+                for v, w in parts:
+                    i = np.flatnonzero(w)
+                    w_ = torch.as_tensor(w[i], dtype=torch.float32, device=bk.DEV64)
+                    m = torch.einsum('d,dmn->mn', w_, s[torch.as_tensor(i, device=bk.DEV64)] if len(i) < len(s) else s).double()
+                    o += C._interp(m, self.dnu, self.x * V1 / v) * (V1 / v)
+                if dome:
+                    o += dome * C._interp(d[m0:m0 + 50].to(bk.DEV64).double(), self.dnud, self.x * V1 / VDOME) * (V1 / VDOME)
+                out.append(bk.n(o))
+        return A.ModalSpectra(self.nu, dict(pp=np.concatenate(S_[0]), aa=np.concatenate(S_[1])), params=self.ref.params)
 
 
 def veff(parts):
@@ -100,18 +121,16 @@ def veff(parts):
 def layers(lib, case=None, val=None):
     """velocity mixture of one case, at the nominal effective wind speed."""
     c, v, th = nominal_atm()
+    v0 = np.sum(c * v ** (5 / 3)) ** 0.6
     n_ex = len(lib.th) - int(180 / DTH)
-    at = lambda t: int(np.argmin(np.abs(lib.th[:n_ex] - t % 180)))      # exact nominal direction
-    unit = lambda i: np.eye(len(lib.th))[i]
+    unit = lambda t: np.eye(len(lib.th))[int(np.argmin(np.abs(lib.th[:n_ex] - t % 180)))]      # exact nominal direction
     if case == 'jet':
         c = np.where(v > 15, c * val, c)
-    if case == 'profile':
-        c = c * np.exp(0.7 * np.random.default_rng(100 + val).standard_normal(len(c)))
-    c = c / c.sum()
+        c = c / c.sum()
     if case == 'spread':
         z = np.linspace(-3.2, 3.2, 41)
         p = np.exp(-z ** 2 / 2)
-        parts = [(vi * np.exp(val * zi), ci * pi / p.sum() * unit(at(t))) for ci, vi, t in zip(c, v, th) for zi, pi in zip(z, p)]
+        parts = [(vi * np.exp(val * zi), ci * pi / p.sum() * unit(t)) for ci, vi, t in zip(c, v, th) for zi, pi in zip(z, p)]
     elif case == 'boiling':
         r = np.linspace(max(0.05, 1 - 4 * val), 1 + 4 * val, 45)
         g, parts = lib.th[n_ex:], []
@@ -120,151 +139,159 @@ def layers(lib, case=None, val=None):
             W *= ci / W.sum()
             parts += [(vi * ri, np.concatenate([np.zeros(n_ex), w])) for ri, w in zip(r, W)]
     else:
-        parts = [(vi, ci * unit(at(t))) for ci, vi, t in zip(c, v, th)]
-    v0 = np.sum(nominal_atm()[0] * nominal_atm()[1] ** (5 / 3)) ** 0.6
+        parts = [(vi, ci * unit(t)) for ci, vi, t in zip(c, v, th)]
     k = v0 / veff(parts)
     return [(vi * k, w) for vi, w in parts]
+
+
+def roll_off(nu, S_, p, q=0.95):
+    """S (modes x frequencies) with the high-frequency slope changed from -17/3 to -p above the cutoff of each mode (fraction q of
+    int nu S; the steeper drop of the nominal spectra just above it is kept), same variance."""
+    c = np.cumsum(S_ * nu, -1)
+    nc = nu[np.argmax(c >= q * c[:, -1:], -1)][:, None]
+    out = S_ * np.maximum(nu / nc, 1) ** (P0 - p)
+    var = lambda x: x.sum(-1, keepdims=True) - x[:, :1] / 2
+    return out * var(S_) / var(out)
+
+
+def spectra(lib, case, val):
+    """true spectra of one case"""
+    if case == 'dome':
+        return lib.mix(layers(lib), dome=val)
+    if case in ('spread', 'boiling', 'jet'):
+        return lib.mix(layers(lib, case, val))
+    if case == 'outer':
+        return lib.ref.regenerate(L0=val, L0l=[val] * len(nominal_atm()[0]), n_block=0, verbose=False)
+    if case == 'scint':
+        sp = lib.ref.regenerate(h=[val * h for h in lib.ref.params['atm']['h']], scint=True, n_block=0, verbose=False)
+        sp.S = {k: sp.S[k] for k in ('pp', 'aa')}                           # no amplitude-induced error
+        return sp
+    sp = lib.mix(layers(lib))
+    if case.startswith('slope'):
+        for k in ('pp', 'aa') if case == 'slope_both' else (case[-2:],):
+            sp.S[k] = roll_off(sp.nu, sp.S[k], val)
+    return sp
 
 
 class Cell(Q.Cell):
     """Q.Cell on other spectra, given at the seeing s of the loop (no r0 rescaling); kalias: aliasing cutoff factor."""
 
     def __init__(self, rm, fs, sp, s=SEE, kalias=1.0, n_freq=2 ** 15):
-        kw = dict(n_freq=n_freq)
-        self.L = C.Loop(sp, fs, E.delay(fs), alias_scale=0.0, **kw)
-        a0 = self.L if kalias == 1 else C.Loop(sp, fs, E.delay(fs), alias_scale=0.0, wind_scale=kalias, **kw)
-        a1 = C.Loop(sp, fs, E.delay(fs), alias_scale=1.0, wind_scale=kalias, **kw)
-        self.Aa = (a1.Sp - a0.Sp) / bk.t(sp.var('aa')[:E.NMODES], bk.F64, bk.DEV64)[:, None]
+        loop = lambda a, k: C.Loop(sp, fs, E.delay(fs), alias_scale=a, wind_scale=k, n_freq=n_freq)
+        self.L = loop(0.0, 1.0)
+        a0 = self.L if kalias == 1 else loop(0.0, kalias)
+        self.Aa = (loop(1.0, kalias).Sp - a0.Sp) / bk.t(sp.var('aa')[:E.NMODES], bk.F64, bk.DEV64)[:, None]
         self.rm, self.fs, self.r0 = rm, fs, A.r0_from_seeing(s)
 
 
-def cutoff(nu, S_, p=0.95):
-    """frequency below which the fraction p of nu-weighted power lies, per mode (position of the knee)."""
-    c = np.cumsum(S_ * nu, -1)
-    return nu[np.argmax(c >= p * c[:, -1:], -1)]
-
-
 # ------------------------------------------------------------------------------------------------ stages
-def run(flux):
-    rm, fs = Q.nominal(flux)
-    lib, ct = Library(rm), {k: Q.controller(flux, k)[0] for k in Q.KINDS}
-    f = f'{OUT}/run_{flux:g}.json'
-    out = json.load(open(f)) if os.path.exists(f) else {}
-    sp0 = lib.mix(layers(lib))
-    ref = lib.ref
-    k = np.array([0, 4, 20, 60, 150, 349])
-    print('mixture / direct nominal variance, pp:', (sp0.var('pp')[k] / ref.var('pp')[k]).round(4), 'aa:',
-          (sp0.var('aa')[k] / ref.var('aa')[k]).round(4))
-    for case, vals in [('nominal', (0,)), *CASES.items()]:
-        for val in vals:
-            q = f'{case}|{val:g}'
-            if q in out:
+def run(cases):
+    """per-mode variances {flux|value: {wiener, leaky, iir2 (frozen), leaky_re, iir2_re}}; the spectra are shared by the fluxes,
+    the folded ones by the fluxes with the same frame rate."""
+    lib, nom = Library(), {f: Q.nominal(f) for f in Q.FLUXES}
+    ct = {(f, k): Q.controller(f, k)[0] for f in Q.FLUXES for k in Q.KINDS}
+    with shared_maps(A.FFT_BYTES):
+        for case, val in [(c, v) for c in cases for v in CASES.get(c, (0.0,))]:
+            f = f'{OUT}/run_{case}.json'
+            out = json.load(open(f)) if os.path.exists(f) else {}
+            todo = [x for x in Q.FLUXES if f'{x:g}|{val:.4g}' not in out]
+            if not todo:
                 continue
-            t0, s = time.time(), SEE
-            if case == 'dome':
-                s = SEE * (1 + val) ** 0.6
-                sp = lib.mix(layers(lib), dome=val)
-            else:
-                sp = sp0 if case in ('nominal', 'alias') else lib.mix(layers(lib, case, val))
-            cell = Cell(rm, fs, sp, s, val if case == 'alias' else 1.0)
-            r = dict(wiener=Q.wiener(cell, s, flux), **{n: Q.frozen(cell, ct[n], s, flux) for n in Q.KINDS})
-            r.update({n + '_re': Q.reopt(cell, s, flux, n) for n in Q.KINDS})
-            m = slice(20, 350)
-            r['cut'] = [float(np.median(cutoff(sp.nu, sp.S[x])[m] / cutoff(sp0.nu, sp0.S[x])[m])) for x in ('pp', 'aa')]
-            out[q] = r
-            json.dump(out, open(f, 'w'), indent=0)
-            torch.cuda.empty_cache()
-            print(f'{flux:g} e- {q}: wiener {np.sqrt(r["wiener"]):.2f} | ' + ' | '.join(
-                f'{n} frozen {np.sqrt(r[n]):.2f} re-opt {np.sqrt(r[n + "_re"]):.2f}' for n in Q.KINDS)
-                + f' | cutoffs x{r["cut"][0]:.2f} x{r["cut"][1]:.2f}, {time.time() - t0:.0f} s', flush=True)
-
-
-def outer(flux):
-    """per-mode residuals vs L0 (OG of the nominal loop: the total residual moves by < 1 %)."""
-    rm, fs = Q.nominal(flux)
-    out, ct = {}, {k: Q.controller(flux, k) for k in Q.KINDS}
-    og = Q.og_of(rm, SEE, ct['iir2'][2])
-    for L0 in L0S:
-        sp = E.spectra(rm) if L0 == 25 else E.spectra(rm).regenerate(L0=L0, L0l=[L0] * 10, n_block=0)
-        M = np.arange(30)
-        L = Cell(rm, fs, sp, n_freq=2 ** 17).loop(SEE, flux, og, modes=M)       # 2^15: Wiener bound of mode 1 wrong by 2-7 % at 100 m
-        cut = lambda c: C.Controller(c.kind, c.b[:30], c.a[:30], M)
-        out[f'{L0:g}'] = dict(turb=list(sp.var('pp')[:30].astype(float)), wiener=list(L.bound('siso')['J']),
-                              **{k: list(L.cost(cut(ct[k][0]))) for k in Q.KINDS},
-                              **{k + '_re': list(L.optimize(k).J) for k in Q.KINDS})
-        print(f'{flux:g} e- L0 {L0:g} m: modes 1-30', {k: round(float(np.sqrt(np.sum(v))), 2) for k, v in out[f'{L0:g}'].items()}, flush=True)
-        torch.cuda.empty_cache()
-    json.dump(out, open(f'{OUT}/outer_{flux:g}.json', 'w'))
+            t0, cells = time.time(), {}
+            sp, s = spectra(lib, case, val), SEE * (1 + val) ** 0.6 if case == 'dome' else SEE
+            for x in todo:
+                rm, fs = nom[x]
+                if fs not in cells:
+                    cells.clear()                                           # the previous one frees the GPU
+                    torch.cuda.empty_cache()
+                    # 2^15 frequencies: Wiener bound of mode 1 wrong by 2-7 % at L0 = 100 m
+                    cells[fs] = Cell(rm, fs, sp, s, val if case == 'alias' else 1.0, 2 ** 17 if case == 'outer' else 2 ** 15)
+                r = dict(wiener=Q.wiener(cells[fs], s, x, full=True)[0])
+                for k in Q.KINDS:
+                    r[k], r[k + '_re'] = Q.frozen(cells[fs], ct[x, k], s, x, full=True)[0], Q.reopt(cells[fs], s, x, k)
+                out[f'{x:g}|{val:.4g}'] = {k: [float(f'{j:.6g}') for j in np.atleast_1d(v)] for k, v in r.items()}
+                json.dump(out, open(f, 'w'))
+                print(f'{case} {val:.4g}, {x:g} e-: ' + ' '.join(f'{k} {np.sqrt(np.sum(v)):.2f}' for k, v in r.items())
+                      + f', {time.time() - t0:.0f} s', flush=True)
 
 
 def plot():
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, NullFormatter, FixedLocator
     num = FuncFormatter(lambda v, _: f'{v:g}')
-    xl = dict(spread='σ(ln V)', boiling='σ$_V$ / V', jet='Cn² of the 16–34 m/s layers / nominal', dome='Dome Cn² / atmosphere',
-              alias='Aliasing cutoff / nominal', profile='Random Cn² profile (sorted)')
-    ti = dict(spread='Wind-speed spread', boiling='Boiling', jet='Fast-layer Cn²', dome='Dome seeing', alias='Aliasing cutoff', profile='Cn² profile')
-    fig, ax = S.fig_mm(300, 22 + 45 * len(FLUXES), len(FLUXES), 6, sharey='row', sharex='col', squeeze=False)
-    for i, flux in enumerate(FLUXES):
-        R = json.load(open(f'{OUT}/run_{flux:g}.json'))
-        rm, fs = Q.nominal(flux)
-        for a, (case, vals) in zip(ax[i], CASES.items()):
-            k = [f'{case}|{v:g}' for v in vals if f'{case}|{v:g}' in R]
-            x = [float(z.split('|')[1]) for z in k]
-            if case == 'profile':
-                k = sorted(k, key=lambda z: R[z]['iir2'] / R[z]['wiener'])
-                x = list(range(1, len(k) + 1))
-            else:
-                x0 = 1.0 if case in ('jet', 'alias') else 0.0
-                o = np.argsort(x + [x0])
-                k, x = [(k + ['nominal|0'])[z] for z in o], [(x + [x0])[z] for z in o]
-            w = np.array([R[z]['wiener'] for z in k])
-            a.axhline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
-            for n in Q.KINDS:
-                g = lambda e: np.sqrt(np.array([R[z][n + e] for z in k]) / w)
-                a.plot(x, g(''), 'o' if case == 'profile' else '-o', ms=3, color=S.CTRL[n], label=f'{S.NAME[n]}, frozen')
-                a.plot(x, g('_re'), '_' if case == 'profile' else '--', ms=7, lw=0.9, color=S.CTRL[n], label=f'{S.NAME[n]}, re-optimised')
-            if case == 'alias':
-                a.set_xscale('log')
-                a.xaxis.set_major_locator(FixedLocator((0.5, 0.7, 1, 1.4, 2)))
-                a.xaxis.set_major_formatter(num)
-                a.xaxis.set_minor_formatter(NullFormatter())
-            if i == 0:
-                a.set_title(ti[case])
-            if i == len(FLUXES) - 1:
-                a.set_xlabel(xl[case])
-        ax[i, 0].set_ylabel(f'{flux:g} e$^-$/ms/subap, rMod {rm:.0f}\nresidual / Wiener')
-    h, l = ax[0, 0].get_legend_handles_labels()
-    fig.legend(h, l, loc='outside lower center', ncol=5)
-    fig.savefig(f'{OUT}/model_errors.png')
-    fig.savefig(f'{OUT}/model_errors.pdf')
-    plt.close(fig)
-    fig, ax = S.fig_mm(170, 25 + 45 * len(FLUXES), len(FLUXES), 2, sharex=True, sharey='row', squeeze=False)
-    for i, flux in enumerate(FLUXES):
-        R = json.load(open(f'{OUT}/outer_{flux:g}.json'))
+    R = {c: {k: {q: np.array(v) for q, v in d.items()} for k, d in json.load(open(f'{OUT}/run_{c}.json')).items()} for c in ('nominal', *CASES)}
+    at = lambda c, x, v: R['nominal'][f'{x:g}|0'] if v == NOMINAL.get(c, 0.0) else R[c][f'{x:g}|{v:.4g}']
+    grid = lambda c: sorted((*CASES[c], NOMINAL.get(c, 0.0)), reverse=c[:5] == 'slope')
+    info = dict(spread=('Wind-speed spread', 'σ(ln V)'), boiling=('Boiling', 'σ$_V$ / V'),
+                jet=('Fast-layer Cn²', 'Cn² of the 16–34 m/s layers / nominal'), dome=('Dome seeing', 'Dome Cn² / atmosphere'),
+                outer=('Outer scale', '$L_0$ [m]'), scint=('Fresnel filtering', 'Layer heights / nominal (0: none)'),
+                alias=('Aliasing cutoff', 'Aliasing cutoff / nominal'), slope_pp=('Roll-off, turbulence', 'Slope'),
+                slope_aa=('Roll-off, aliasing', 'Slope'), slope_both=('Roll-off, both', 'Slope'))
+
+    def save(fig, a, name, ncol=5):
+        fig.legend(*a.get_legend_handles_labels(), loc='outside lower center', ncol=ncol)
+        fig.savefig(f'{OUT}/{name}.png')
+        fig.savefig(f'{OUT}/{name}.pdf')
+        plt.close(fig)
+
+    def figure(cases, name):
+        fig, ax = S.fig_mm(30 + 45 * len(cases), 22 + 45 * len(Q.FLUXES), len(Q.FLUXES), len(cases), sharey='row', sharex='col', squeeze=False)
+        for i, x in enumerate(Q.FLUXES):
+            for a, c in zip(ax[i], cases):
+                v, slope = grid(c), c[:5] == 'slope'
+                a.axhline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
+                for n in Q.KINDS:
+                    for e, st, lab in (('', '-o', 'frozen'), ('_re', '--', 're-optimised')):
+                        y = [np.sqrt(at(c, x, z)[n + e].sum() / at(c, x, z)['wiener'].sum()) for z in v]
+                        a.plot(range(len(v)) if slope else v, y, st, ms=3, lw=0.9 if e else 1.3, color=S.CTRL[n], label=f'{S.NAME[n]}, {lab}')
+                if slope:
+                    a.set_xticks(range(3), ['−17/3', '−11/3', '−8/3'])
+                elif c in ('alias', 'outer'):
+                    a.set_xscale('log')
+                    a.xaxis.set_major_locator(FixedLocator((0.5, 0.7, 1, 1.4, 2) if c == 'alias' else v))
+                    a.xaxis.set_major_formatter(num)
+                    a.xaxis.set_minor_formatter(NullFormatter())
+                if i == 0:
+                    a.set_title(info[c][0])
+                if i == len(Q.FLUXES) - 1:
+                    a.set_xlabel(info[c][1])
+            ax[i, 0].set_ylabel(f'{x:g} e$^-$/ms/subap, {Q.nominal(x)[1]:.0f} Hz\nresidual / Wiener')
+        save(fig, ax[0, 0], name)
+
+    figure(('spread', 'boiling', 'jet', 'dome', 'outer'), 'model_errors')
+    figure(('alias', 'slope_pp', 'slope_aa', 'slope_both', 'scint'), 'spectrum_errors')
+    fig, ax = S.fig_mm(170, 25 + 45 * len(Q.FLUXES), len(Q.FLUXES), 2, sharex=True, sharey='row', squeeze=False)      # low modes vs L0
+    m, v = np.arange(30), grid('outer')
+    for i, x in enumerate(Q.FLUXES):
         for a, n in zip(ax[i], Q.KINDS):
-            for L0, col in zip(L0S, plt.cm.viridis(np.linspace(0, 0.9, 5))):
-                a.plot(np.arange(30) + 1, np.sqrt(np.array(R[f'{L0:g}'][n]) / np.array(R[f'{L0:g}']['wiener'])), '-o', ms=2.5, color=col, label=f'$L_0$ = {L0:g} m')
+            for z, col in zip(v, plt.cm.viridis(np.linspace(0, 0.9, len(v)))):
+                a.plot(m + 1, np.sqrt(at('outer', x, z)[n] / at('outer', x, z)['wiener'])[m], '-o', ms=2.5, color=col, label=f'$L_0$ = {z:g} m')
             a.axhline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
             a.set_xscale('log')
             a.xaxis.set_major_formatter(num)
             if i == 0:
                 a.set_title(f'{S.NAME[n]}, frozen')
-            if i == len(FLUXES) - 1:
-                a.set_xlabel('KL mode')
-        ax[i, 0].set_ylabel(f'{flux:g} e$^-$/ms/subap\nresidual / Wiener bound (same $L_0$)')
-    h, l = ax[0, 0].get_legend_handles_labels()
-    fig.legend(h, l, loc='outside lower center', ncol=3)
-    fig.savefig(f'{OUT}/outer_scale.png')
-    fig.savefig(f'{OUT}/outer_scale.pdf')
-    plt.close(fig)
+        ax[i, 0].set_ylabel(f'{x:g} e$^-$/ms/subap\nresidual / Wiener')
+    for a in ax[-1]:
+        a.set_xlabel('KL mode')
+    save(fig, ax[0, 0], 'outer_scale', 3)
+    with open(f'{OUT}/model_errors.csv', 'w') as fh:
+        w = csv.writer(fh)
+        w.writerow(['flux_e', 'case', 'value', 'wiener_nm', *(f'{n}{e}_nm' for e in ('', '_re') for n in Q.KINDS), 'leaky_loss_pct', 'iir2_loss_pct',
+                    *(f'{n}_loss_modes1-{LOW}_pct' for n in Q.KINDS)])
+        loss = lambda d, n, k=None: f'{100 * (np.sqrt(d[n][:k].sum() / d[n + "_re"][:k].sum()) - 1):.2f}'
+        for x in Q.FLUXES:
+            for c, z in [('nominal', 0.0)] + [(c, z) for c in CASES for z in CASES[c]]:
+                d = R[c][f'{x:g}|{z:.4g}']
+                w.writerow([x, c, f'{z:.4g}', *(f'{np.sqrt(d[q].sum()):.3f}' for q in ('wiener', 'leaky', 'iir2', 'leaky_re', 'iir2_re')),
+                            *(loss(d, n) for n in Q.KINDS), *(loss(d, n, LOW) for n in Q.KINDS)])
     print('saved', OUT)
 
 
 if __name__ == '__main__':
     Q.init()
     os.makedirs(OUT, exist_ok=True)
-    if sys.argv[1] == 'plot':
-        plot()
+    if sys.argv[1] == 'run':
+        run(sys.argv[2:] or ['nominal', *CASES])
     else:
-        dict(library=build_library, run=run, outer=outer)[sys.argv[1]](float(sys.argv[2]))
+        dict(library=build_library, plot=plot)[sys.argv[1]]()

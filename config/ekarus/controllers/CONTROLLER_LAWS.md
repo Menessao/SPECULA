@@ -3,8 +3,8 @@
 Scripts of this folder (the error-budget modules they use, `ao_control.py`, `eb_ekarus.py`, `saeb_figures.py`, ..., stay in `config/ekarus`):
 - `controller_laws.py`: per-mode optimum of leaky / IIR2 at every condition, law parametrisation, polynomial law, figures.
 - `family_pca.py`: one family of solutions per mode, compressed with a PCA over the conditions.
-- `sensitivity_ekarus.py`: frozen leaky / IIR2 vs Wiener when seeing, flux, wind, OG change; its loop model (`Cell`, `frozen`, `og_of`) is used by the laws.
-- `model_errors_ekarus.py`: frozen controllers vs errors of the turbulence model.
+- `sensitivity_ekarus.py`: frozen leaky / IIR2 vs Wiener when seeing, flux, wind, OG change; its loop model (`Cell`, `frozen`) is used by the laws (`controller_laws.py` still has to be adapted to the mode-weighted OG lookup, `og_at`).
+- `model_errors_ekarus.py`: frozen controllers vs errors of the spectra: speed spread, boiling, fast layers, dome, outer scale, Fresnel filtering, aliasing cutoff, roll-off slopes.
 - `var_selection_ekarus.py`: VAR with a reduced set of inputs (rMod 2, 1 kHz case).
 
 ## Coefficient laws

@@ -6,6 +6,7 @@ import numpy as np
 from astropy.io import fits
 import check_paper as P
 import eb_lbt as E
+import ao_spectra as A
 import levels as LV
 from paper_tables import T2, T4
 
@@ -32,7 +33,7 @@ def inputs(n, rm):
     og = {s: E.og_table(rm, s) for s in see}
     al = {s: E.alias_var(rm, s) for s in see}
     lam = E.spectra(rm).var('pp')[:N].copy()                       # at 1.0"
-    fit = np.load(f'{P.OUTP}/{SIDE}/fitting_kl_s1.0.npy')
+    fit = np.load(f'{P.OUTP}/{SIDE}/fitting_kl_s1.0.npy') + A.unsampled_variance(A.atmosphere(E.L.YML[SIDE], 1.0), E.L.load_basis(SIDE)[1].shape[0])   # = eb_lbt.fitting
     R = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_{n}x{n}_{N}modes.fits', 1).astype(float)
     nv = R.shape[1] // 2
     Rx, Ry = R[:, :nv], R[:, nv:]
@@ -133,7 +134,7 @@ def line(r, b):
 
 TAUS = (0, 0.35, 0.7, 1.05, 1.4)
 if __name__ == '__main__' and sys.argv[1] == 'fixed':
-    av = [r for r in T2 + T4 if os.path.exists(f"{E.L.ROOT[SIDE]}/optgains/pyr4.0_{int(r['nsub'])}x{int(r['nsub'])}_s1.3_{P.SETS[int(r['nsub'])]}modes_{LV.tag(P.LV.GRID_LEVELS[int(r['nsub'])][-1])}_og_pl.fits")]
+    av = [r for r in T2 + T4 if os.path.exists(f"{E.L.ROOT[SIDE]}/optgains/pyr4.0_{int(r['nsub'])}x{int(r['nsub'])}_s1.3_{P.SETS[int(r['nsub'])]}modes_{LV.tag(E.GRID_LEVELS[int(r['nsub'])][-1])}_og_pl.fits")]
     print('ours/paper at the paper configuration (nm rms)   fit | time | noise | alias | total')
     for tau in TAUS:
         for rm in P.RM:
