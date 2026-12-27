@@ -6,6 +6,7 @@ usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python model_errors_ekarus.py library           # single-layer spectra, 10 m/s, for all the wind directions needed
   python model_errors_ekarus.py run [CASE ...]    # all the values and fluxes of the cases (resumable, one file per case)
   python model_errors_ekarus.py plot              # figures and model_errors.csv
+  python model_errors_ekarus.py transfer [MODE ...]  # spectra, |RTF|^2 and |NTF|^2 of one KL mode (from 1): nominal and extreme values of every case, SFLUX
 Cases, all at the nominal seeing (1.5") except the dome. Frozen flow: S(nu) = sum over layers and velocities of w S1(nu V1 / V;
 direction) V1 / V, mixture of the library spectra S1 (pp and aa). The first three keep the effective wind speed
 V_eff = (sum w V^(5/3))^(3/5) (all the speeds rescaled by one factor):
@@ -46,6 +47,7 @@ CASES = dict(spread=(0.15, 0.3, 0.5), boiling=(0.1, 0.2, 0.35, 0.5), jet=(0.0, 0
              outer=(10.0, 15.0, 50.0, 100.0), scint=(1.0, 2.0, 3.0), alias=(0.5, 0.7, 0.85, 1.2, 1.4, 2.0),
              slope_pp=P, slope_aa=P, slope_both=P)
 NOMINAL = dict(jet=1.0, outer=25.0, alias=1.0, slope_pp=P0, slope_aa=P0, slope_both=P0)      # value of the nominal model (0: the others)
+SFLUX, SMODES = 100.0, (10,)                                              # flux and KL modes of the transfer figures
 LOW = 10                                                                   # low modes of the csv
 
 
@@ -215,6 +217,122 @@ def run(cases):
                       + f', {time.time() - t0:.0f} s', flush=True)
 
 
+def edges(lib):
+    """(case, value, cell, seeing, flux, OG factor) of the nominal condition and of the lowest and highest value of every case"""
+    rm, fs = Q.nominal(SFLUX)
+    cell = Q.Cell(rm, fs)
+    yield 'nominal', 1.0, cell, SEE, SFLUX, 1.0
+    for s in (Q.SEE[0], Q.SEE[-1]):
+        yield 'seeing', s, cell, s, SFLUX, 1.0
+    for k in (Q.FX[0], Q.FX[-1]):
+        yield 'flux', k, cell, SEE, k * SFLUX, 1.0
+    for c, g in (('ogest', Q.OGE), ('ogtrue', Q.OGT)):
+        for k in (g[0], g[-1]):
+            yield c, k, cell, SEE, SFLUX, k
+    for k in (Q.WIND[0], Q.WIND[-1]):
+        yield 'wind', k, Q.Cell(rm, fs, k), SEE, SFLUX, 1.0
+    with shared_maps(A.FFT_BYTES):
+        for c in CASES:
+            for v in (CASES[c][0], CASES[c][-1]):
+                s = SEE * (1 + v) ** 0.6 if c == 'dome' else SEE
+                yield c, v, Cell(rm, fs, spectra(lib, c, v), s, v if c == 'alias' else 1.0, 2 ** 17 if c == 'outer' else 2 ** 15), s, SFLUX, 1.0
+
+
+def transfer(mode, kind, ctrl, case, cell, s, x, g):
+    """spectra [nm^2/Hz, one-sided] of one mode as the loop sees them (aliasing and noise in phase units), |RTF|^2, |NTF|^2 and
+    residual [nm] of the frozen controller and of the one re-optimised for these spectra (OG cases: frozen only)"""
+    rm, fs, m = cell.rm, cell.fs, mode - 1
+    if case.startswith('og'):
+        w_nom = Q.frozen(cell, ctrl, s, x, full=True)[1]
+        _, w2, _ = Q.mistuned(cell, ctrl, x, Q.og_at(rm, s, w_nom), g, case == 'ogtrue', w_nom)
+        og, gain = Q.og_at(rm, s, w2), g * Q.og_at(rm, s, w2) / Q.og_at(rm, s, w_nom)
+        L = cell.loop(s, x, og, g if case == 'ogtrue' else 1.0)
+        og = og * (g if case == 'ogtrue' else 1.0)
+    else:
+        og, gain = Q.og_at(rm, s, Q.frozen(cell, ctrl, s, x, full=True)[1]), np.ones(E.NMODES)
+        L = cell.loop(s, x, og)
+
+    def tf(L, c, i, k=1.0):
+        F = (Fc := L._poly(k * c.b[i:i + 1]) / L._poly(c.a[i:i + 1])) / (1 + Fc * L.Pd)
+        return [bk.n((T.abs() ** 2)[0]) for T in (1 - F * L.Pd, F * L.Pd)]
+
+    kr = (A.r0_from_seeing(s) / cell.r0) ** (-5 / 3)
+    va = Q.alias_var(rm, s)[m] / Q.og_perfect(rm, s)[m] ** 2
+    d = dict(f=bk.n(L.w) * fs, turbulence=bk.n(cell.L._S('pp', L.w)[m].real) * kr * 2 / fs, aliasing=bk.n(cell.Aa[m]) * va * 2 / fs,
+             noise=np.full(len(L.w), 2 * Q.noise(rm, s, x, fs)[m] / og[m] ** 2 / fs), frozen=tf(L, ctrl, m, gain[m]),
+             nm=[np.sqrt(L.cost(ctrl, gain=gain[:, None])[m])])
+    if not case.startswith('og'):
+        modes = np.union1d(E.SUBM, [m])
+        L = cell.loop(s, x, Q.og_at(rm, s, Q.LL.mode_weighted(Q.reopt(cell, s, x, kind))), modes=modes)
+        c, i = L.optimize(kind), int(np.searchsorted(modes, m))
+        d['reopt'] = tf(L, c, i)
+        d['nm'].append(np.sqrt(c.J[i]))
+    return d
+
+
+LABEL = dict(seeing=('Seeing', '{:g}"', '1.5"'), flux=('Flux', '×{:g}', '×1'), ogest=('Wrong OG estimate (true OG / estimate)', '{:g}', '1'),
+             ogtrue=('True OG changed (true / nominal)', '{:g}', '1'), wind=('Wind speed', '×{:g}', '×1'),
+             spread=('Wind-speed spread', 'σ(ln V) {:g}', 'no spread'), boiling=('Boiling', 'σ$_V$/V {:g}', 'no boiling'),
+             jet=('Cn² of the fast layers', '×{:g}', '×1'), dome=('Dome seeing', '+{:.0%} Cn²', 'no dome'), outer=('Outer scale', '{:g} m', '25 m'),
+             scint=('Fresnel filtering', 'heights ×{:g}', 'none'), alias=('Aliasing cutoff', '×{:g}', '×1'),
+             slope_pp=('Roll-off of the turbulence', '−{:.0f}/3', '−17/3'), slope_aa=('Roll-off of the aliasing', '−{:.0f}/3', '−17/3'),
+             slope_both=('Roll-off of turbulence and aliasing', '−{:.0f}/3', '−17/3'))
+CHANGES = dict(turbulence=('seeing', 'wind', 'spread', 'boiling', 'jet', 'dome', 'outer', 'scint', 'slope_pp', 'slope_both'),
+               aliasing=('seeing', 'wind', 'spread', 'boiling', 'jet', 'dome', 'outer', 'scint', 'alias', 'slope_aa', 'slope_both'))
+
+
+def plot_transfer(mode):
+    """one page per case (layout of controller_laws.spectra): leaky and IIR2 in rows; turbulence and |RTF|^2, noise + aliasing and |NTF|^2"""
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+    rm, fs = Q.nominal(SFLUX)
+    ct = {k: Q.controller(SFLUX, k)[0] for k in Q.KINDS}
+    D = {}
+    for c, v, cell, s, x, g in edges(Library()):
+        D.setdefault(c, []).append((v, {k: transfer(mode, k, ct[k], c, cell, s, x, g) for k in Q.KINDS}))
+        print(c, f'{v:.4g}', {k: [round(float(z), 3) for z in D[c][-1][1][k]['nm']] for k in Q.KINDS}, flush=True)
+        torch.cuda.empty_cache()
+    nom, cols = D.pop('nominal')[0][1], ('#2A78D6', '#D95319')
+    os.makedirs(f'{OUT}/transfer', exist_ok=True)
+    with PdfPages(f'{OUT}/transfer_mode{mode}.pdf') as pdf:
+        for c, (title, fmt, v0) in LABEL.items():
+            fig, ax = S.fig_mm(210, 170, 2, 2, sharex=True)
+            t = [fmt.format(v * 3 if c.startswith('slope') else v) for v, _ in D[c]]
+            for r, k in enumerate(Q.KINDS):
+                n = nom[k]
+                for a, names, tf, lim, lim_tf in ((ax[r, 0], ('turbulence',), 0, (1e-7, 1e5), (1e-9, 1e3)), (ax[r, 1], ('aliasing', 'noise'), 1, (1e-8, 1e2), (1e-6, 1e4))):
+                    y = a.twinx()
+                    for q in names:
+                        col = '#8E6BBF' if q == 'aliasing' else '#8A8F98'
+                        a.fill_between(n['f'][1:], n[q][1:], 1e-30, color=col, alpha=0.2, lw=0)
+                        a.plot(n['f'][1:], n[q][1:], color=col, lw=0.9, label=f'{q}, {v0}')
+                        for (_, d), e, lab in zip(D[c], cols, t):
+                            d = d[k]
+                            if c in CHANGES[q] if q != 'noise' else abs(d[q][0] / n[q][0] - 1) > 0.05:
+                                a.plot(d['f'][1:], d[q][1:], color=e, lw=0.8, ls='-' if q != 'aliasing' else (0, (4, 1)), alpha=0.75, label=f'{q}, {lab}')
+                    y.plot(n['f'][1:], n['frozen'][tf][1:], color='k', lw=1.7, label=f'design ({v0}): {n["nm"][0]:.2f} nm')
+                    for (_, d), e, lab in zip(D[c], cols, t):
+                        d = d[k]
+                        og = 'reopt' not in d
+                        y.plot(d['f'][1:], d['frozen' if og else 'reopt'][tf][1:], color=e, lw=1.6, ls='-' if og else (0, (5, 1.5)),
+                               label=f'{lab}: frozen {d["nm"][0]:.2f} nm' + ('' if og else f', re-optimised {d["nm"][1]:.2f} nm'))
+                    y.axhline(1, color=S.GREY, lw=0.6, ls=':')
+                    y.set(yscale='log', ylim=lim_tf, ylabel=('|RTF|$^2$', '|NTF|$^2$')[tf])
+                    y.grid(False)
+                    a.set(xscale='log', yscale='log', xlim=(0.1, fs / 2), ylim=lim, ylabel='PSD [nm$^2$/Hz]')
+                    a.set_title(f'{S.NAME[k]}: ' + ('turbulence and |RTF|$^2$', 'noise, aliasing and |NTF|$^2$')[tf])
+                    a.legend(loc='upper left' if tf else 'lower left', fontsize=7, frameon=False)
+                    if not tf:
+                        y.legend(loc='lower right', fontsize=7, frameon=True, framealpha=0.85, edgecolor='none')
+            for a in ax[1]:
+                a.set_xlabel('Frequency [Hz]')
+            fig.suptitle(f'{title} — KL mode {mode}, {SFLUX:g} e$^-$/ms/subap, rMod {rm:.0f}, {fs:.0f} Hz', fontsize=10)
+            pdf.savefig(fig)
+            fig.savefig(f'{OUT}/transfer/mode{mode}_{c}.png')
+            plt.close(fig)
+    print('saved', f'{OUT}/transfer_mode{mode}.pdf')
+
+
 def plot():
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, NullFormatter, FixedLocator
@@ -293,5 +411,8 @@ if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     if sys.argv[1] == 'run':
         run(sys.argv[2:] or ['nominal', *CASES])
+    elif sys.argv[1] == 'transfer':
+        for m_ in [int(x) for x in sys.argv[2:]] or SMODES:
+            plot_transfer(m_)
     else:
         dict(library=build_library, plot=plot)[sys.argv[1]]()

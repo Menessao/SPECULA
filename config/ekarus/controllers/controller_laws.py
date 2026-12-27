@@ -1,6 +1,6 @@
 """
 Leaky / IIR2 coefficient laws of EKARUS (see CONTROLLER_LAWS.md): conditions, loop model, per-mode optimum, law parametrisation, polynomial law, figures.
-40x40 pyramid, 350 KL modes, rMod 0, 1400 Hz, delay 1 frame + 1 ms; loop model of sensitivity_ekarus.py. family_pca.py builds the PCA law on top.
+40x40 pyramid, 350 KL modes, rMod 3, 1400 Hz, delay 1 frame + 1 ms; loop model of sensitivity_ekarus.py. family_pca.py builds the PCA law on top.
 
 usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python controller_laws.py run [WIND ...]   # per-mode optimum of both controllers, every condition of the winds (resumable: skips existing files)
@@ -34,12 +34,14 @@ import eb_ekarus as E
 import sensitivity_ekarus as Q
 
 SEE, WIND, FLUX = (1.0, 1.5, 2.0), (10.0, 15.0, 20.0), (2.0, 10.0, 50.0, 100.0)
-RM, FS, D, AR = 0.0, 1400.0, bk.DEV64, np.arange(350)
+RM, FS, D, AR = 3.0, 1400.0, bk.DEV64, np.arange(350)
 EXAMPLES = ((15.0, 1.5, 50.0), (20.0, 1.5, 50.0), (20.0, 1.5, 2.0), (10.0, 1.5, 100.0))
 COL = {10.0: '#86B6EF', 15.0: '#2A78D6', 20.0: '#0D366B'}                   # wind: one hue, light -> dark
 STAB = os.environ.get('MARGIN') == 'none'
 SUF = '_stab' if STAB else ''
-KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6')) + ((('iir3', 'IIR3', '#E8871E'),) if STAB else ())   # IIR3: stability only
+KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6'))
+if STAB and os.path.exists(f'{E.ROOT}/40x40_350modes/controller_laws/global_stab_iir3.npz'):      # IIR3: stability only, once its law is fitted
+    KIND += (('iir3', 'IIR3', '#E8871E'),)
 LABEL = dict(leaky=('Gain', 'Leak'), iir2=('Gain $b_0$', 'Pole 1', 'Pole 2', 'Zeros, real part', 'Zeros, |imag. part|'),
              iir3=('Gain $b_0$', 'Pole pair, mean', 'Pole pair, product', 'Real pole', 'Zeros, real part', 'Zeros, |imag. part|', 'Real zero'))
 G_T = np.geomspace(0.02, 1.6, 80)                                           # leaky start table: gain, leak
@@ -199,14 +201,14 @@ def iir2_modes(K, starts):
 def optimum(c, cl):
     """both controllers at the OG fixed point of each."""
     v, s, f = c
-    wn, out = Q.wiener(cl, s, f), {}
-    out['wiener'] = wn
+    (Jw, wn), out = Q.wiener(cl, s, f, full=True), {}                          # wn: mode-weighted residual, the variable of the OG lookup
+    out['wiener'] = float(np.sum(Jw))
     th0, fam0 = C._starts('iir2', 10, 1)
     sb, sa = (bk.n(x) for x in C._theta_to_ba('iir2', T(th0), torch.as_tensor(fam0, device=D)))
     for kind in ('leaky', 'iir2'):
-        r2, th = wn, None
+        w2, th = wn, None
         for it in range(15):
-            og = Q.og_of(RM, s, r2)
+            og = Q.og_at(RM, s, w2)
             L = cl.loop(s, f, og)
             if kind == 'leaky':
                 b, a = leaky_modes(L)
@@ -223,8 +225,8 @@ def optimum(c, cl):
                 out['W'] = bk.n(K.W)
             J = L.cost(C.Controller(kind, b, a, AR))
             assert np.isfinite(J).all(), f'{kind}: unstable optimum'
-            old, r2 = r2, float(J.sum())
-            if abs(r2 / old - 1) < 1e-4:
+            old, w2 = w2, Q.LL.mode_weighted(J)
+            if abs(w2 / old - 1) < 1e-4:
                 break
         else:
             print('  OG fixed point not converged', kind, c)
@@ -238,9 +240,9 @@ def iir3(c, cl, d):
     v, s, f = c
     st = any_th(np.c_[d['iir2|b_opt'], 0 * AR], np.c_[d['iir2|a_opt'], 0 * AR])
     st = np.stack([st] + [np.c_[st[:, :4], np.full(350, np.arctanh(k)), st[:, 5:]] for k in (-0.7, -0.3, 0.3, 0.7)])
-    r2, th = float(d['iir2|J_opt'].sum()), None
+    w2, th = Q.LL.mode_weighted(d['iir2|J_opt']), None
     for it in range(15):
-        og = Q.og_of(RM, s, r2)
+        og = Q.og_at(RM, s, w2)
         L = cl.loop(s, f, og)
         K = Cond(L)
         K.W = T(L.bound('siso')['J'])
@@ -248,8 +250,8 @@ def iir3(c, cl, d):
         b, a = (bk.n(x) for x in any_ba(th))
         J = L.cost(C.Controller('iir3', b, a, AR))
         assert np.isfinite(J).all(), 'iir3: unstable optimum'
-        old, r2 = r2, float(J.sum())
-        if abs(r2 / old - 1) < 1e-4:
+        old, w2 = w2, Q.LL.mode_weighted(J)
+        if abs(w2 / old - 1) < 1e-4:
             break
     else:
         print('  OG fixed point not converged iir3', c)

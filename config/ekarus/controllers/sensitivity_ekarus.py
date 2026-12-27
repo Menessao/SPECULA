@@ -128,11 +128,6 @@ def og_perfect(rm, s):
     return og_at(rm, s, 0.0)
 
 
-def og_of(rm, s, r2):
-    raise SystemExit('to adapt before a rerun (2026-12-25): this caller (controller_laws.py) passes the total residual, the OG lookup needs '
-                     'the mode-weighted one: use og_at(rm, s, LL.mode_weighted(J))')
-
-
 # ------------------------------------------------------------------------------------------------ loops
 class Cell:
     """Folded spectra of one (rMod, fs, wind scale): seeing, flux and OG only rescale / add to them."""
