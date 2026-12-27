@@ -63,11 +63,11 @@ OUT = f'{E.ROOT}/40x40_350modes/sensitivity'
 ALIAS_S = ('1.0', '1.2', '1.25', '1.5', '1.75', '1.8', '2.0')
 
 
-def init():
+def init(n=40, nm=350):
     """eb_ekarus configuration without rewriting its config.json. Pole limit of the budget; no limit on |S| (user,
     2026-12-18 and 2026-12-25; eb_ekarus has 20 dB)."""
     C.SENS_MAX_DB = np.inf
-    E.N, E.NMODES, E.OUT = 40, 350, f'{E.ROOT}/40x40_350modes'
+    E.N, E.NMODES, E.OUT = n, nm, f'{E.ROOT}/{n}x{n}_{nm}modes'
     E.SUBM = np.unique(np.round(np.geomspace(1, E.NMODES, 48)).astype(int)) - 1
     os.makedirs(OUT, exist_ok=True)
 
@@ -82,7 +82,7 @@ def lin(x, xs, Y):
 
 @lru_cache(None)
 def _cal(rm, what):
-    return np.array([S.cal('aliasing', f'pyr{rm:.1f}_40x40_350modes_s{s}_{what}.fits').ravel() for s in ALIAS_S])
+    return np.array([S.cal('aliasing', f'pyr{rm:.1f}_{E.N}x{E.N}_{E.NMODES}modes_s{s}_{what}.fits').ravel() for s in ALIAS_S])
 
 
 @lru_cache(None)
@@ -92,7 +92,7 @@ def alias_var(rm, s):
 
 @lru_cache(None)
 def _inpupil(rm):
-    ind = fits.getdata(f'{E.CAL}/pupils/pyr_pupdata_40x40.fits', 1)
+    ind = fits.getdata(f'{E.CAL}/pupils/pyr_pupdata_{E.N}x{E.N}.fits', 1)
     ind = ind[ind >= 0].astype(int)
     fr = _cal(rm, 'frame_null')
     return fr[:, ind].sum(1) / fr.sum(1)
@@ -101,14 +101,15 @@ def _inpupil(rm):
 @lru_cache(None)
 def _noise_parts(rm, s):
     """(shot, read) variance for one photoelectron per valid pixel per frame."""
-    R2 = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_40x40_350modes.fits', 1).astype(float) ** 2
+    R2 = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_{E.N}x{E.N}_{E.NMODES}modes.fits', 1).astype(float) ** 2
     enf, ron = E.CAMS[CAM]
     return enf * R2 @ lin(s, np.array(ALIAS_S, float), _cal(rm, 'slopes_null')), R2.sum(1) * ron
 
 
 def noise(rm, s, flux, fs):
+    """flux: photoelectrons per ms and per subaperture of the sampling E.N (E.SUB: number of 40x40 subapertures)."""
     sh, rd = _noise_parts(rm, s)
-    fl = flux * E.SUB * 1000.0 / fs * lin(s, np.array(ALIAS_S, float), _inpupil(rm)) / S.npix(40)
+    fl = flux * (E.N / 40) ** 2 * E.SUB * 1000.0 / fs * lin(s, np.array(ALIAS_S, float), _inpupil(rm)) / S.npix(E.N)
     return sh / fl + rd / fl ** 2
 
 
@@ -327,7 +328,7 @@ def check():
     """OG files (range, file = diag(R . IM_PC), monotonic) and this module against eb_ekarus."""
     bad = 0
     for rm in E.RMODS:
-        R = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_40x40_350modes.fits', 1).astype(float)
+        R = fits.getdata(f'{E.CAL}/rec/pyr{rm:.1f}_{E.N}x{E.N}_{E.NMODES}modes.fits', 1).astype(float)
         for s in (1.0, 1.5, 2.0):
             for c in E.GRID_LEVELS[E.N]:
                 og = fits.getdata(E.og_file(rm, s, c)).astype(float)[:E.NMODES]

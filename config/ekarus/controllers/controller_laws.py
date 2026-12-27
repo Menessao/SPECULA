@@ -1,6 +1,6 @@
 """
 Leaky / IIR2 coefficient laws of EKARUS (see CONTROLLER_LAWS.md): conditions, loop model, per-mode optimum, law parametrisation, polynomial law, figures.
-40x40 pyramid, 350 KL modes, rMod 3, 1400 Hz, delay 1 frame + 1 ms; loop model of sensitivity_ekarus.py. family_pca.py builds the PCA law on top.
+40x40 pyramid, 350 KL modes (NSUB=20 in the environment: 20x20, 220 modes), rMod 3, 1400 Hz, delay 1 frame + 1 ms; loop model of sensitivity_ekarus.py. family_pca.py builds the PCA law on top.
 
 usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python controller_laws.py run [WIND ...]   # per-mode optimum of both controllers, every condition of the winds (resumable: skips existing files)
@@ -10,7 +10,8 @@ usage (config/ekarus/controllers, specula env, AO_DEVICE=cuda:N):
   python controller_laws.py formulas         # the law written out: global_formulas.md
   python controller_laws.py check            # stability and margin on 819 conditions, residual at 6 conditions between the grid points
 MARGIN=none in the environment: closed-loop stability only, no limit on |RTF| (files global_stab_*); otherwise |RTF| <= GM / (GM - 1).
-Results: results/ekarus/eb_ekarus/40x40_350modes/controller_laws/. opt_V*_s*_f*.npz: wiener (fixed point), W (per-mode Wiener at the IIR2 OG),
+Flux: photoelectrons per ms and per subaperture OF THE SAMPLING (1 e-/ms/subap at 20x20 = 0.25 at 40x40).
+Results: results/ekarus/eb_ekarus/NxN_MODESmodes/controller_laws/. opt_V*_s*_f*.npz: wiener (fixed point), W (per-mode Wiener at the IIR2 OG),
 KIND|b_opt, a_opt, J_opt (per mode), og, rms_opt (OG tracked); KIND = leaky, iir2 and, after `iir3`, iir3.
 
 Per-mode optimum, closed-loop stability only, at the OG fixed point of the controller itself. Leaky: table of (gain, leak) then Newton.
@@ -34,13 +35,15 @@ import eb_ekarus as E
 import sensitivity_ekarus as Q
 
 SEE, WIND, FLUX = (1.0, 1.5, 2.0), (10.0, 15.0, 20.0), (2.0, 10.0, 50.0, 100.0)
-RM, FS, D, AR = 3.0, 1400.0, bk.DEV64, np.arange(350)
+NSUB = int(os.environ.get('NSUB', 40))                                      # pyramid sampling
+NM = {40: 350, 20: 220}[NSUB]                                               # KL modes
+RM, FS, D, AR = 3.0, 1400.0, bk.DEV64, np.arange(NM)
 EXAMPLES = ((15.0, 1.5, 50.0), (20.0, 1.5, 50.0), (20.0, 1.5, 2.0), (10.0, 1.5, 100.0))
 COL = {10.0: '#86B6EF', 15.0: '#2A78D6', 20.0: '#0D366B'}                   # wind: one hue, light -> dark
 STAB = os.environ.get('MARGIN') == 'none'
 SUF = '_stab' if STAB else ''
 KIND = (('leaky', 'Leaky', '#000000'), ('iir2', 'IIR2', '#2A78D6'))
-if STAB and os.path.exists(f'{E.ROOT}/40x40_350modes/controller_laws/global_stab_iir3.npz'):      # IIR3: stability only, once its law is fitted
+if STAB and os.path.exists(f'{E.ROOT}/{NSUB}x{NSUB}_{NM}modes/controller_laws/global_stab_iir3.npz'):      # IIR3: stability only, once its law is fitted
     KIND += (('iir3', 'IIR3', '#E8871E'),)
 LABEL = dict(leaky=('Gain', 'Leak'), iir2=('Gain $b_0$', 'Pole 1', 'Pole 2', 'Zeros, real part', 'Zeros, |imag. part|'),
              iir3=('Gain $b_0$', 'Pole pair, mean', 'Pole pair, product', 'Real pole', 'Zeros, real part', 'Zeros, |imag. part|', 'Real zero'))
@@ -50,7 +53,7 @@ L_T = 1 - np.r_[np.geomspace(1e-5, 0.1, 40), np.linspace(0.12, 0.9999, 50)]
 
 def init():
     global OUT, V0
-    Q.init()
+    Q.init(NSUB, NM)
     C.RHO = C.RHO_LEAK = 1 - 1e-9
     OUT = f'{E.OUT}/controller_laws'
     os.makedirs(OUT, exist_ok=True)
@@ -110,7 +113,7 @@ def leaky_modes(L):
         F = ct / (1 + ct * Lc.Pd)
         ok = Lc._cl_stable(g[:, None], T(np.tile([1, -l], (len(g), 1))))
         J.append(torch.where(ok[:, None], Lc.var_phi + (F.abs() ** 2) @ A_ - 2 * (F @ B_).real, torch.inf))
-    i = bk.n(torch.stack(J).reshape(-1, 350).argmin(0))
+    i = bk.n(torch.stack(J).reshape(-1, NM).argmin(0))
     th0, out = np.stack([np.log(G_T[i % len(G_T)]), C._logit(L_T[i // len(G_T)])], -1), []
     for sel in np.array_split(AR, 7):
         th = T(th0[sel])[None]
@@ -118,7 +121,7 @@ def leaky_modes(L):
         out.append(bk.n(th[0]))
     th = np.concatenate(out)
     g, l = np.exp(th[:, 0]), C.RHO_LEAK / (1 + np.exp(-th[:, 1]))
-    return np.c_[g], np.c_[np.ones(350), -l]
+    return np.c_[g], np.c_[np.ones(NM), -l]
 
 
 def any_ba(th):
@@ -183,17 +186,17 @@ def newton(K, th, sel, iters=50, tol=1e-9, chunk=3000):
 
 
 def iir2_modes(K, starts):
-    """best minimum of every mode from starts (n, 350, P), then from the best minima of the modes 1, 2 and 6 away."""
+    """best minimum of every mode from starts (n, NM, P), then from the best minima of the modes 1, 2 and 6 away."""
     P = starts.shape[-1]
 
     def best(th):
         n = len(th)
         th, J = newton(K, th.reshape(-1, P), np.tile(AR, n))
-        th, J = th.reshape(n, 350, P), J.reshape(n, 350)
+        th, J = th.reshape(n, NM, P), J.reshape(n, NM)
         i = torch.nan_to_num(J, nan=torch.inf).argmin(0)
         return th[i, T(AR).long()], J[i, T(AR).long()]
     th, J = best(starts)
-    nb = torch.stack([th[np.clip(AR + d, 0, 349)] for d in (-6, -2, -1, 1, 2, 6)])
+    nb = torch.stack([th[np.clip(AR + d, 0, NM - 1)] for d in (-6, -2, -1, 1, 2, 6)])
     th2, J2 = best(nb)
     return torch.where((J2 < J)[:, None], th2, th)
 
@@ -216,7 +219,7 @@ def optimum(c, cl):
                 K = Cond(L)
                 K.W = T(L.bound('siso')['J'])
                 if th is None:
-                    st = np.concatenate([np.repeat(any_th(sb, sa)[:, None], 350, 1), any_th(np.c_[out['leaky|b_opt'], 0 * out['leaky|a_opt']],
+                    st = np.concatenate([np.repeat(any_th(sb, sa)[:, None], NM, 1), any_th(np.c_[out['leaky|b_opt'], 0 * out['leaky|a_opt']],
                                                                                               np.c_[out['leaky|a_opt'], 0 * AR])[None]])
                     th = iir2_modes(K, T(st))
                 else:
@@ -239,7 +242,7 @@ def iir3(c, cl, d):
     """IIR3 optimum of each mode at its own OG fixed point: starts from the IIR2 optimum (b3 = k3 = 0, the same controller) and with k3 = +-0.3, +-0.7."""
     v, s, f = c
     st = any_th(np.c_[d['iir2|b_opt'], 0 * AR], np.c_[d['iir2|a_opt'], 0 * AR])
-    st = np.stack([st] + [np.c_[st[:, :4], np.full(350, np.arctanh(k)), st[:, 5:]] for k in (-0.7, -0.3, 0.3, 0.7)])
+    st = np.stack([st] + [np.c_[st[:, :4], np.full(NM, np.arctanh(k)), st[:, 5:]] for k in (-0.7, -0.3, 0.3, 0.7)])
     w2, th = Q.LL.mode_weighted(d['iir2|J_opt']), None
     for it in range(15):
         og = Q.og_at(RM, s, w2)
@@ -285,14 +288,14 @@ def run(*winds):
 
 
 # ------------------------------------------------------------------------------------------------ law parametrisation
-U = 2 * np.log(AR + 1) / np.log(350) - 1
+U = 2 * np.log(AR + 1) / np.log(NM) - 1
 TOP = dict(leaky=(1.5, 1.0), iir2=(3.0, 1.0, 1.95, 1.0, 1.0), iir3=(3.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0))
 QS = dict(leaky=('gain', '1-leak'), iir2=('b0', '1-pole1', '1-pole2', 'Re(zero)', 'Im(zero)'),
           iir3=('b0', '1-m', '(1-q)/(2(1-|m|))', '(1+p3)/2', 'Re(zero)', 'Im(zero)', '(1+z3)/2'))
 
 
 def basis(n):
-    """Chebyshev polynomials of u = 2 ln(mode) / ln(350) - 1."""
+    """Chebyshev polynomials of u = 2 ln(mode) / ln(NM) - 1."""
     return T(np.polynomial.chebyshev.chebvander(U, n - 1))
 
 
@@ -384,7 +387,7 @@ def rms(cl, kind, b, a, s, f):
 # ------------------------------------------------------------------------------------------------ figures
 def logx(x, yl=None):
     from matplotlib.ticker import FuncFormatter
-    x.set(xscale='log', xlim=(1, 350))
+    x.set(xscale='log', xlim=(1, NM))
     x.xaxis.set_major_formatter(FuncFormatter(lambda u, _: f'{u:g}'))
     if yl:
         x.set_ylim(yl)
@@ -472,7 +475,7 @@ FEATS['one_f'] = ((0, 0, 0), (1, 0, 0), (0, 0, 1), (0, 0, 2), (1, 0, 1))        
 BETA = 0.65                                                                       # seeing x 2 acts like flux x 2^BETA (noise against turbulence)
 CHOICE = dict(leaky=(3, 'one_f'), iir2=(4, 'one_f'), iir3=(4, 'one_f'))                             # Chebyshev terms along the modes, features of the conditions
 BETWEEN = [(v, s, f) for v in (10., 12.5, 15., 17.5, 20.) for s in (1., 2.) for f in (4.5, 14., 20., 27., 38., 70.)]   # margin only
-SUB = np.r_[0:30, 30:350:10]                                                      # modes of BETWEEN
+SUB = np.r_[0:30, 30:NM:10]                                                      # modes of BETWEEN
 DENSE = [(v, s, f) for v in np.linspace(10, 20, 9) for s in np.linspace(1, 2, 7) for f in np.geomspace(2, 100, 13)]
 RHO = 300.0                                                                       # weight of the margin penalty
 
@@ -504,7 +507,7 @@ def ctrl(kind, cs):
     """b, a (condition, mode, coefficient) of the law."""
     r = law(kind, cs)
     b, a = to_ba(kind, T(r.reshape(-1, r.shape[2])))
-    return bk.n(b).reshape(len(cs), 350, -1), bk.n(a).reshape(len(cs), 350, -1)
+    return bk.n(b).reshape(len(cs), NM, -1), bk.n(a).reshape(len(cs), NM, -1)
 
 
 def stack(kind, cs=None):
@@ -519,7 +522,7 @@ def stack(kind, cs=None):
 
 def solve(K, kind, J0, A, x, ms, iters=80):
     """damped Newton with the exact Hessian; r = A x (condition x mode, parameter). Rows past J0 (BETWEEN): margin only."""
-    nq, W = x.shape[1], (0.5 / J0.sum(1, keepdim=True) + 0.5 / J0 / 350).reshape(-1) / len(J0)
+    nq, W = x.shape[1], (0.5 / J0.sum(1, keepdim=True) + 0.5 / J0 / NM).reshape(-1) / len(J0)
     W = torch.nn.functional.pad(W, (0, len(A) - len(W)))
 
     def ev(x, grad=True):
@@ -592,7 +595,7 @@ def fit(kind):
         x = solve(K, kind, J0, A, x, t)[0]
     th = bk.n(x).reshape(F.shape[1], n, -1)
     c = K._poly(b) / K._poly(a)
-    l = 100 * (np.sqrt(bk.n(K.cost_F(c / (1 + c * K.Pd)))[:36 * 350].reshape(36, 350).sum(1) / bk.n(J0).sum(1)) - 1)
+    l = 100 * (np.sqrt(bk.n(K.cost_F(c / (1 + c * K.Pd)))[:36 * NM].reshape(36, NM).sum(1) / bk.n(J0).sum(1)) - 1)
     np.savez(fname(kind), th=th)
     print(f'{kind}: extra residual (OG of the optimum) mean {l.mean():.2f}, max {l.max():.2f} %; peak {m:.2f}, {time.time() - t0:.0f} s', flush=True)
 
@@ -612,7 +615,7 @@ def plot():
             L = cl[c[0]].loop(c[1], c[2], R[c][kind + '|og'])
             G[kind, c] = dict(J=L.cost(C.Controller(kind, b[i], a[i], AR)), rms=rms(cl[c[0]], kind, b[i], a[i], c[1], c[2]),
                               gm=gain_margin(L, T(b[i]), T(a[i])).min(), pk=float(peak(L, T(b[i]), T(a[i])).max()), y=values(kind, b[i], a[i]))
-        nq, ms, fl = len(LABEL[kind]), (3, 30, 100, 300), np.geomspace(2, 100, 40)
+        nq, ms, fl = len(LABEL[kind]), (3, 30, 100, NM - 50), np.geomspace(2, 100, 40)
         fig, ax = S.fig_mm(230, 50 + 38 * nq, nq, len(FL), sharex=True, sharey='row')              # along the modes
         fg, bx = S.fig_mm(230, 50 + 38 * nq, nq, len(ms), sharex=True, sharey='row')               # along the conditions
         for c in [c for c in cs if c[1] == 1.5]:
@@ -680,9 +683,9 @@ def plot():
 
 
 def formulas():
-    o = ['# EKARUS polynomial law of the controller coefficients', '', 'V 10-20 m/s, seeing 1-2", flux 2-100 e-/ms/subap, KL modes m = 1-350. `config/ekarus/global_law.py`, '
+    o = ['# EKARUS polynomial law of the controller coefficients', '', 'V 10-20 m/s, seeing 1-2", flux 2-100 e-/ms/subap, KL modes m = 1-' + f'{NM} ({NSUB}x{NSUB} pyramid). `config/ekarus/controllers/controller_laws.py`, '
          + ('closed-loop stability only.' if STAB else f'stability margin {GM["leaky"]:g} (leaky), {GM["iir2"]:g} (IIR2): |RTF| <= GM / (GM - 1).'), '', '```',
-         'y(m) = top / (1 + exp(-z(m)))', 'z(m) = c0 + c1 u + c2 (2u^2 - 1) + c3 (4u^3 - 3u)        u = 2 ln(m) / ln(350) - 1',
+         'y(m) = top / (1 + exp(-z(m)))', 'z(m) = c0 + c1 u + c2 (2u^2 - 1) + c3 (4u^3 - 3u)        u = 2 ln(m) / ln(' + f'{NM}) - 1',
          'c_i  = sum over the terms of the tables of a_i,term * term', 'x_V = ln(V / 14.142) / 0.34657     x_f = ln(flux_eff / 14.142) / 1.95601',
          f'flux_eff = flux * (seeing / 1.4142)^{BETA:g}   (seeing x 2 acts like flux x {2 ** BETA:.2f})', '',
          'Leaky: C(z) = g / (1 - leak z^-1)', 'IIR2:  C(z) = b0 (1 - 2 x z^-1 + (x^2 + y^2) z^-2) / ((1 - p1 z^-1)(1 - p2 z^-1))     x, y: real and imaginary part of the zeros', '```']
