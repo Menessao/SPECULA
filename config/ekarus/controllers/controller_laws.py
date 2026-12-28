@@ -36,7 +36,7 @@ import sensitivity_ekarus as Q
 
 SEE, WIND, FLUX = (1.0, 1.5, 2.0), (10.0, 15.0, 20.0), (2.0, 10.0, 50.0, 100.0)
 NSUB = int(os.environ.get('NSUB', 40))                                      # pyramid sampling
-NM = {40: 350, 20: 220}[NSUB]                                               # KL modes
+NM = EK.NM[NSUB]                                               # KL modes
 RM, FS, D, AR = 3.0, 1400.0, bk.DEV64, np.arange(NM)
 EXAMPLES = ((15.0, 1.5, 50.0), (20.0, 1.5, 50.0), (20.0, 1.5, 2.0), (10.0, 1.5, 100.0))
 COL = {10.0: '#86B6EF', 15.0: '#2A78D6', 20.0: '#0D366B'}                   # wind: one hue, light -> dark
@@ -420,7 +420,7 @@ def per_mode(Y, R):
     return fig
 
 
-def spectra(c, kind, ctrls, modes=(5, 20, 100, 300), tag=''):
+def spectra(c, kind, ctrls, modes=(5, 20, 100, 300 if NM >= 300 else 200), tag=''):
     """disturbance, noise and aliasing PSDs [nm^2/Hz, one-sided], |RTF|^2 and |NTF|^2 of one controller; every curve at the OG of its optimum.
     ctrls: {label: (colour, line style, b, a)} (all the modes)."""
     v, s, f = c

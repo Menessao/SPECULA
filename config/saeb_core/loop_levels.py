@@ -48,8 +48,10 @@ def residual(root, rm, n, s, N, level):
 
 class LoopLevels:
     """E: budget module (eb_ekarus / eb_lbt); side: its extra configure() arguments; levels: a-priori levels of the first design;
-    sampling(p, n): sets the pyramid / detector of the sampling in the parameters p of the main yml"""
-    def __init__(self, E, yml, root, sampling, levels, **side):
+    sampling(p, n): sets the pyramid / detector of the sampling in the parameters p of the main yml; inverse(N): projection on N controlled modes
+    (needed by modes that are not orthogonal), default: the one of the yml"""
+    def __init__(self, E, yml, root, sampling, levels, inverse=None, **side):
+        self.inverse = inverse
         self.E, self.yml, self.root, self.sampling, self.levels, self.side, self.case = E, os.path.abspath(yml), root, sampling, levels, side, None
         os.makedirs(f'{root}/loops', exist_ok=True)
 
@@ -81,7 +83,9 @@ class LoopLevels:
         k = f'{n}x{n}_{N}modes_s{s:g}_e{flux:g}'
         if k not in store:
             store[k] = min(self.E.FSS, key=lambda fs: self.E.design(RM_FS, s, fs, flux, 'wiener', CAM)['r2'])
-            json.dump(store, open(f, 'w'), indent=1)
+            tmp = f'{f}.{os.getpid()}'
+            json.dump(store, open(tmp, 'w'), indent=1)
+            os.replace(tmp, f)                         # atomic: parallel jobs read this file
         return store[k]
 
     def simulate(self, name, n, N, rm, s, fs, total, mag, filt, delay, store, every=1):
@@ -105,6 +109,8 @@ class LoopLevels:
         p['pyr_modalrec']['recmat_object'] = f'pyr{rm:.1f}_{n}x{n}_{N}modes'
         p['filter'] = {'class': 'IirFilter', 'iir_filter_data_object': filt, 'delay': float(delay), 'inputs': {'delta_comm': 'pyr_modalrec.out_modes'}}
         p['dm']['nmodes'] = int(N)
+        if self.inverse:
+            p['true_res']['ifunc_inv_object'] = self.inverse(N)
         for k in ('psf', 'dm_modes', 'atmo_modes'):
             p.pop(k, None)
         return *self.run(name, p, store, {'ef': every}), dt

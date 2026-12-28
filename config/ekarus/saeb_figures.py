@@ -23,11 +23,11 @@ GRID_LEVELS = {n: tuple(c for c in v if c != PERFECT) for n, v in GRID_LEVELS.it
 from specula.mmlib.utils import seeing_tag
 from specula.mmlib.save_correction_vector import correction_profile, level_ncorr, level_tag
 
-OUT = '/raid1/mmenessini/results/ekarus/saeb'                         # caches (spectra, controllers, grids)
+OUT = f'{EK.RES}/saeb'                         # caches (spectra, controllers, grids)
 DECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'saeb')   # saeb.tex + img/ (img gitignored)
 CAL = EK.ROOT
 FS, DELTA, RON, SEE, RMOD = 1000.0, 2.0, 0.4 ** 2, 1.5, 5.0
-NM = {40: 350, 20: 220, 10: 54}
+NM = EK.NM
 SUB = np.pi / 4 * 40 ** 2 * (1 - 0.32 ** 2)               # 40x40 subapertures: fluxes quoted in phot/ms/subap
 PHI = {'hi': 1e3 * SUB, 'mid': 1e2 * SUB, 'lo': 1e1 * SUB}   # detected photons per ms on the whole detector
 PHIS = SUB * np.logspace(0, 3.5, 8)
@@ -130,9 +130,9 @@ def og_file(n, s, c, kind='og'):
     return f"{CAL}/{'optgains' if kind == 'og' else 'pcim'}/pyr{RMOD:.1f}_{n}x{n}_s{seeing_tag(s)}_{NM[n]}modes_{level_tag(c)}_{kind}_pl.fits"
 
 
-def corr_profile(c, N, Nm=443):
+def corr_profile(c, N):
     """correction of the N controlled modes at level c: the vector simulated by main_error_budget.py"""
-    return correction_profile(c[0], c[1], Nm, level_ncorr(c, N))[:N]
+    return correction_profile(c[0], c[1], EK.n_projected(N), level_ncorr(c, N))[:N]
 
 
 @lru_cache(None)
@@ -380,8 +380,10 @@ def screens(atm, mask, n_pairs, seed=1):
 
 
 def fitting_variance(n_pairs=1000):
-    """Variance [nm^2] left after removing the first 1..443 KL modes (Monte Carlo, modes removed screen by screen)."""
+    """Variance [nm^2] left after removing the first 1..all KL modes (Monte Carlo, modes removed screen by screen)."""
     modes, mask = basis()
+    if A.projection(modes) is not modes:                      # not orthogonal: orthonormal modes of the same nested spaces
+        modes = np.linalg.qr(modes.T)[0].T * np.sqrt(modes.shape[1])
     M, v = bk.t(modes.astype(np.float32)), 0
     for ph in screens(A.atmosphere(EK.YML, SEE), mask, n_pairs):
         c = (ph @ M.T / M.shape[1]).double()

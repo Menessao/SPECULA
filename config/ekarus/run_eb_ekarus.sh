@@ -9,7 +9,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 PY=/home/mmenessini/.conda/envs/specula/bin/python
 EB="$PY -u eb_ekarus.py"
 OPT="--nsub $NSUB --nmodes $NM $*"      # after the stage: --flux-e etc. take several values
-O=/raid1/mmenessini/results/ekarus/eb_ekarus/${NSUB}x${NSUB}_${NM}modes
+O=/raid1/mmenessini/results/ekarus${EKARUS_DM:+_$EKARUS_DM}/eb_ekarus/${NSUB}x${NSUB}_${NM}modes
 mkdir -p $O
 AO_DEVICE=$GA $EB spectra $OPT > $O/spectra.log 2>&1 || { echo "SPECTRA FAILED $(date)"; exit 1; }
 SEE=$($PY -c "import json;print(' '.join(str(s) for s in json.load(open('$O/config.json'))['seeings']))")

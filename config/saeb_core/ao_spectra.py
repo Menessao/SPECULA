@@ -94,6 +94,13 @@ def resample(modes, mask, n):
     return q.T * np.sqrt(m2.sum()) * np.sign(np.sum(q.T * g, 1, keepdims=True)), m2
 
 
+def projection(modes, tol=1e-3):
+    """Maps p with <p_i, phase> = least-squares coefficient of mode i: the modes themselves if orthonormal, else inv(Gram) modes. The
+    coefficients of the first n modes depend on n: pass the controlled modes only"""
+    G = modes @ modes.T / modes.shape[1]
+    return modes if np.abs(G - np.eye(len(G))).max() < tol else np.linalg.solve(G, modes)
+
+
 def remove_piston(modes, tol=1e-6):
     """Pupil mean removed from the modes, re-orthonormalised (1 rms), when any |mean| > tol (unchanged otherwise).
     A basis with piston (e.g. KL modes from measured influence functions on an obstructed pupil, LBT: up to 0.011 rms)
@@ -412,7 +419,7 @@ def wfs_maps(py, modes, mask, M, lam_nm, scint=False):
     meas = (k * npx) * py.signal_lin_T(Rec).reshape(M, -1)[:, idx]
     err = np.abs(bk.n(meas) @ modes[:M].T / npx - np.eye(M)).max()
     assert err < 1e-3, f'reconstructor does not invert its own modes ({err:.1e})'
-    A = bk.n(meas) - modes[:M]
+    A = bk.n(meas) - projection(modes[:M])
     E = bk.n((k * npx) * py.amp_T(Rec).reshape(M, -1)[:, idx]) if scint else None
     return A, E, Rec
 
@@ -441,6 +448,7 @@ def compute(atm=None, pyramid=None, basis=None, n_modes=375, n_block=100, scint=
     modes = remove_piston(modes)
     lam = py.lam_nm
     A, E, Rec = wfs_maps(py, modes, mask, n_modes, lam, scint)
+    modes = projection(modes[:n_modes])                                 # from here: maps of the modal coefficients
     t_maps = time.time() - t0
     if scint:
         si = scint_index(atm, lam)

@@ -68,7 +68,7 @@ import eb_figures as F
 from specula.mmlib.utils import seeing_tag
 from specula.mmlib.save_correction_vector import level_tag
 
-ROOT = '/raid1/mmenessini/results/ekarus/eb_ekarus'      # spectra/ and fitting shared; one folder per configuration
+ROOT = f'{EK.RES}/eb_ekarus'      # spectra/ and fitting shared; one folder per configuration
 CAL = S.CAL
 SUB = S.SUB                    # subapertures of the 40x40 grid: flux unit, whatever the sampling
 CAMS = dict(em600=(2.0, 0.4 ** 2), g1=(1.0, 80.0 ** 2))   # (photon-noise variance factor F^2, RON variance [e-^2])
@@ -76,7 +76,7 @@ KINDS = ('wiener', 'leaky', 'iir2')
 cal = S.cal
 
 # configuration (set by configure())
-N, NMODES, LAT, PHOT_PER_E = 40, 350, 1e-3, 1.0
+N, NMODES, LAT, PHOT_PER_E = 40, EK.NM[40], 1e-3, 1.0
 SEEINGS = (1.0, 1.5, 2.0)
 RMODS = (3.0, 4.0, 5.0)
 FSS = (100.0, 200.0, 500.0, 750.0, 1000.0, 1200.0, 1400.0)
@@ -84,7 +84,7 @@ FLUX = PHOT_PER_E * np.logspace(-2, 3, 11)
 OUT, SUBM = None, None
 
 
-def configure(nsub=40, nmodes=350, seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=tuple(np.logspace(-2, 3, 11)),
+def configure(nsub=40, nmodes=EK.NM[40], seeings=SEEINGS, rmods=RMODS, fs=FSS, flux_e=tuple(np.logspace(-2, 3, 11)),
               latency=1e-3, phot_per_e=1.0, check=True):
     global N, NMODES, LAT, PHOT_PER_E, SEEINGS, RMODS, FSS, FLUX, OUT, SUBM
     N, NMODES, LAT, PHOT_PER_E = int(nsub), int(nmodes), float(latency), float(phot_per_e)
@@ -618,7 +618,7 @@ def main(argv=None):
     if a.stage == 'sr':
         return sr_vs_mag(a.args, a.kinds, **{k: getattr(a, k) for k in PHOT})
     flux_e = a.flux_e or default_flux_e(a.phot_per_e, **{k: getattr(a, k) for k in PHOT})
-    configure(a.nsub, a.nmodes or {40: 350, 20: 220, 10: 54}[a.nsub], a.seeings, a.rmods, a.fs, flux_e, a.latency,
+    configure(a.nsub, a.nmodes or EK.NM[a.nsub], a.seeings, a.rmods, a.fs, flux_e, a.latency,
               a.phot_per_e)
     if a.stage == 'spectra':
         for rm in RMODS:
