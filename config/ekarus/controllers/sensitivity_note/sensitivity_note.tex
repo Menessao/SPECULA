@@ -1,0 +1,139 @@
+% Compile: latexmk -pdf sensitivity_note.tex (figures: results folder of sensitivity_ekarus.py, model_errors_ekarus.py, e2e_sensitivity.py)
+\documentclass[a4paper,10pt]{article}
+\usepackage[margin=19mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,graphicx,booktabs,amsmath,caption,microtype}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{/raid1/mmenessini/results/ekarus/eb_ekarus/40x40_350modes/sensitivity/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{3pt}\setlength{\parindent}{0pt}
+\newcommand{\e}{\,e$^-$}
+\newcommand{\x}{$\times$}
+\title{\vspace{-12mm}How well do fixed controllers tolerate wrong assumptions?\\[1mm]\large Leaky integrator and IIR2 on EKARUS}
+\author{Matteo Menessini}
+\date{28 December 2026}
+\begin{document}
+\maketitle
+\vspace{-6mm}
+
+\section*{Conclusions}
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{Track the optical gain (OG) and the wind; flux is easy.} Large flux errors are costly, but a factor of 2 costs at most 4\,\% of the total residual at 10--100\e, so an ordinary flux estimate is enough. At 1\e\ and below the flux must not be overestimated (Fig.~\ref{fig:par}).
+\item \textbf{Do not underestimate the OG on bright stars.} At 100\e\ an OG underestimated by 19\,\% costs the leaky 16\,\% in band. At 41\,\% the leaky is no longer usable, while the IIR2 loses 35\,\% (Figs.~\ref{fig:e2e} and~\ref{fig:par}).
+\item \textbf{The IIR2 needs the wind.} At 100\e, if the true wind is twice the assumed one, its in-band residual grows by 54\,\% (67\,\% in SPECULA) and its advantage over the leaky is lost. At 10\e\ it becomes worse than the leaky (Figs.~\ref{fig:e2e}--\ref{fig:tf}).
+\item \textbf{Seeing need not be tracked} between 1 and 2$''$: the loss is below 2\,\% (about 2--5\,\% if the OG is not tracked either).
+\item \textbf{The shape of the turbulence spectrum matters for the IIR2 only}, mostly on bright stars: vertical profile, roll-off, spread of the wind speeds, boiling, in this order. Outer scale, aliasing spectrum, dome seeing and Fresnel filtering can be neglected (Figs.~\ref{fig:model} and~\ref{fig:spec}).
+\item \textbf{The IIR2 remains the better choice} at 1\e\ and above, as long as the wind is known to better than about a factor of 1.5.
+\end{itemize}
+
+\section*{Method}
+Each controller is optimised mode by mode at a nominal condition, then kept \emph{frozen} while the true condition changes. We compare it with the same controller \emph{re-optimised} for the true condition, and with the Wiener bound of that condition. The \emph{loss} is frozen over re-optimised residual, minus one.
+
+Nominal case: 40\x40 pyramid, 350 KL modes, modulation 3\,$\lambda/D$, seeing 1.5$''$, delay of one frame plus 1\,ms, 0.1 to 100\e\ per ms per subaperture (1400\,Hz at 10 and 100\e). The results come from the semi-analytical error budget. Unless stated otherwise, the controller follows the true OG. The critical cases were repeated in SPECULA closed loops. Losses are given in band (350 modes) and on the total residual, which adds 45.6\,nm of fitting error in quadrature (at 1.5$''$).
+
+\section*{Which errors matter}
+Table~\ref{tab:loss} gives the losses and Fig.~\ref{fig:sum} the distance from the Wiener bound for every case. Figures~\ref{fig:par}, \ref{fig:model} and~\ref{fig:spec} show how the total residual changes with the size of each error.
+
+\begin{table}[!ht]
+\centering\small
+\caption{Loss of the frozen controller [\%], error budget. ``OG underestimated'' means that the loop gain is too high.}
+\label{tab:loss}
+\begin{tabular}{l rr rr rr}
+\toprule
+ & \multicolumn{2}{c}{100\e, in band} & \multicolumn{2}{c}{100\e, total} & \multicolumn{2}{c}{10\e, total}\\
+True condition & leaky & IIR2 & leaky & IIR2 & leaky & IIR2\\
+\midrule
+OG underestimated \x2 & 172 & 377 & 109 & 214 & 122 & 39\\
+OG underestimated \x1.19 & 16 & 5 & 8 & 2 & 3 & 1\\
+OG overestimated \x2 & 45 & 34 & 26 & 15 & 24 & 18\\
+Wind \x2 & 23 & 54 & 18 & 39 & 7 & 27\\
+Wind \x1.5 & 13 & 22 & 9 & 13 & 2 & 9\\
+Wind \x0.5 & 17 & 26 & 5 & 6 & 5 & 9\\
+Flux \x0.1 & 31 & 38 & 23 & 26 & 85 & 90\\
+Flux \x10 & 7 & 17 & 3 & 5 & 9 & 11\\
+Seeing 1$''$ or 2$''$ & $\le 1$ & $\le 1$ & $<1$ & $<1$ & $\le 1$ & $\le 1$\\
+\midrule
+No fast layers, same effective wind speed & 3 & 35 & 2 & 10 & 1 & 13\\
+Turbulence roll-off $\nu^{-8/3}$ instead of $\nu^{-17/3}$ & 2 & 17 & 2 & 10 & 0 & 7\\
+Wind-speed spread, $\sigma(\ln V)=0.5$ & 4 & 12 & 2 & 6 & 0 & 3\\
+Boiling, $\sigma_V/V=0.5$ & 2 & 6 & 1 & 3 & 0 & 2\\
+Fresnel filtering, layer heights \x3 & 3 & 3 & 1 & 1 & 0 & 1\\
+Dome seeing, +60\,\% $C_n^2$ & 0 & 1 & 0 & 0 & 0 & 1\\
+Outer scale 10--100\,m; aliasing cutoff and roll-off & 0 & 0 & 0 & 0 & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Leaky.} It has only two parameters, so the shape of the spectra hardly changes its optimum. Its distance from the Wiener bound on bright stars (33\,\% in band at 100\e) is mostly due to its structure. Its weak point is excess gain: once the loop is close to instability the residual grows, the OG drops and the noise in phase units rises.
+
+\textbf{IIR2.} It is within about 5\,\% of the bound at nominal because it shapes the rejection on the turbulence spectrum. It therefore loses more when that spectrum moves or changes shape (Fig.~\ref{fig:tf}). An effective wind speed is not enough: removing the fast layers at the same effective speed costs 35\,\%.
+
+\textbf{Seeing.} From 1 to 2$''$ the turbulence variance changes by a factor of 3.2 only, against 100 for the flux range. Worse seeing also lowers the OG, which raises the noise in phase units and partly compensates.
+
+\textbf{Outer scale.} The 1.82\,m telescope is much smaller than $L_0$. Changing $L_0$ only affects frequencies below about 1\,Hz, which the loop already rejects.
+
+\textbf{Faint stars.} At 0.1\e\ fitting is negligible, so total and in-band losses almost coincide. At 0.1 and 1\e\ a flux ten times lower than assumed leaves no stable solution: noise lowers the OG, which raises the noise again.
+
+\section*{SPECULA check}
+The same coefficients were run in 34 SPECULA loops of 7\,s. Figure~\ref{fig:e2e} compares them with the budget.
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item Apart from the two largest OG underestimates, the in-band residuals agree within 5\,\% for the leaky, and within 12\,\% for the IIR2, where SPECULA is mostly the lower of the two.
+\item Wind \x2, 100\e: the frozen IIR2 (106\,nm) equals the frozen leaky (106\,nm), and re-optimising it gives 64\,nm. If the OG is not tracked either, the IIR2 is worse (114 against 103\,nm).
+\item Wind \x2, 10\e: the IIR2 is worse than the leaky (120 against 113\,nm).
+\item OG underestimated \x1.41: the leaky reaches 123\,nm (47 at nominal) and the IIR2 48\,nm (36 at nominal). At \x2 both exceed 210\,nm. The budget is too optimistic well beyond the stability limit: use it to locate the limit, not to predict the residual beyond it.
+\end{itemize}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.86\textwidth]{e2e/e2e.pdf}
+\caption{Frozen controllers in SPECULA (bars), re-optimised controllers in SPECULA (black ticks) and prediction of the budget for the frozen ones (diamonds). 100\e/ms/subaperture unless stated.}
+\label{fig:e2e}
+\end{figure}
+
+\section*{Recommendations}
+\begin{enumerate}\setlength{\itemsep}{1pt}
+\item Track the OG. If in doubt on a bright star, assume a higher OG (lower loop gain).
+\item With the IIR2, estimate the wind and re-optimise before it changes by a factor of about 1.5. If in doubt on a bright star, design for the higher wind: the loss is 26\,\% when the true wind is half the assumed one, against 54\,\% when it is twice. Better still, use the measured temporal spectra of the modes, which include the vertical profile.
+\item Keep the leaky as a fallback when the wind is unknown.
+\end{enumerate}
+
+\section*{Limits}
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item Vibrations, wind shake, delay errors, OG errors that differ between modes and amplitude scintillation were not studied. Vibrations should come first, as they affect the low modes.
+\item The roll-off case is not checked in SPECULA, where frozen flow fixes the slope. Its loss at 100\e\ ranges from 9 to 27\,\% depending on where the slope change starts.
+\item SPECULA was run with one turbulence realisation per case, at 10 and 100\e\ only.
+\item The OG calibration used by the budget contains an error of the simulated phase at the pupil edge, absent from the SPECULA loops shown here. The OGs may be somewhat low; the effect on the budget has not been measured.
+\end{itemize}
+\begin{figure}[!ht]
+\centering\includegraphics[width=0.88\textwidth]{model_errors/summary.pdf}
+\caption{In-band residual over the Wiener bound of the same condition, for the largest error of each kind. The length of a bar is the loss of the frozen controller; the open circle is what the controller can reach once re-optimised. Arrows: off scale, with the value; ``inf'': no stable solution. ``True OG changed'': the OG changes and the controller follows it, no re-optimisation computed.}
+\label{fig:sum}
+\end{figure}
+
+\begin{figure}[tp]
+\centering\includegraphics[width=\textwidth]{sensitivity_ratio_total.pdf}
+\caption{Seeing, flux, wind and OG: total residual (fitting included) over the Wiener total of the same condition. Solid: frozen. Dashed: re-optimised. Crosses: no solution. Open symbols: loop unstable at the nominal OG. In the last column, values above 1 mean that the OG is underestimated.}
+\label{fig:par}
+\end{figure}
+
+\begin{figure}[tp]
+\centering
+\includegraphics[width=0.49\textwidth,trim=0 0 469 18,clip]{model_errors/transfer/mode10_wind.png}\hfill
+\includegraphics[width=0.49\textwidth,trim=0 0 469 18,clip]{model_errors/transfer/mode10_jet.png}
+\caption{Why the IIR2 is more sensitive: KL mode 10 at 100\e. Left: wind \x0.5 and \x2. Right: $C_n^2$ of the fast layers \x0 and \x3, at the same effective wind speed. Thin lines: turbulence spectra (left axis). Thick lines: squared rejection transfer function $|\mathrm{RTF}|^2$ (right axis) of the design (black) and of the re-optimised controllers (dashed). Dotted: Wiener filter. The leaky keeps almost the same shape in every condition. The IIR2 moves its rejection with the knee of the spectrum, so a frozen IIR2 rejects the wrong band. The legends give the residual of the mode, also in units of the Wiener bound (W).}
+\label{fig:tf}
+\end{figure}
+
+\begin{figure}[tp]
+\centering\includegraphics[width=\textwidth]{model_errors/model_errors_total.pdf}
+\caption{Atmosphere model: total residual over the Wiener total of the same condition. Solid: frozen. Dashed: re-optimised. The vertical scale changes from row to row.}
+\label{fig:model}
+\end{figure}
+
+\begin{figure}[tp]
+\centering\includegraphics[width=\textwidth]{model_errors/spectrum_errors_total.pdf}
+\caption{Shape of the spectra: total residual over the Wiener total of the same condition. Slopes are changed at constant variance per mode; ``sim.'' is the simulated spectrum. Solid: frozen. Dashed: re-optimised. The vertical scale changes from row to row.}
+\label{fig:spec}
+\end{figure}
+
+\end{document}

@@ -59,11 +59,11 @@ RE = dict(seeing=(1.0, 1.2, 1.5, 1.8, 2.0), fx=(0.1, 0.25, 0.5, 1.0, 2.0, 10.0),
 WITH_OG = True                                        # optical-gain errors (ogest, ogtrue) in frozen / plot
 CAM = 'em600'
 KINDS = ('leaky', 'iir2')
-OUT = f'{E.ROOT}/40x40_350modes/sensitivity'
-ALIAS_S = ('1.0', '1.2', '1.25', '1.5', '1.75', '1.8', '2.0')
+OUT = f'{E.ROOT}/40x40_{E.NMODES}modes/sensitivity'
+ALIAS_S = ('1.0', '1.2', '1.25', '1.5', '1.75', '1.8', '2.0') if ekarus_setup.DM == 'sim' else ('1.0', '1.25', '1.5', '1.75', '2.0')
 
 
-def init(n=40, nm=350):
+def init(n=40, nm=E.NMODES):
     """eb_ekarus configuration without rewriting its config.json. Pole limit of the budget; no limit on |S| (user,
     2026-12-18 and 2026-12-25; eb_ekarus has 20 dB)."""
     C.SENS_MAX_DB = np.inf
@@ -377,14 +377,16 @@ def plot():
                  ogest=(0.5, 0.7, 1, 1.4, 2), ogtrue=(0.5, 0.7, 1, 1.4))
     num = FuncFormatter(lambda v, _: f'{v:g}')
 
-    def figure(pars, ratio, name):
+    def figure(pars, ratio, name, fit=False):
+        """fit: fitting error of that seeing added to every residual, Wiener included"""
         fig, ax = S.fig_mm(60 * len(pars), 190, len(FLUXES), len(pars), squeeze=False, sharex='col',
                            sharey=True if ratio else 'row')
         for i, f in enumerate(FLUXES):
             for j, p in enumerate(pars):
                 a, fr = ax[i, j], FR[f]
                 x, w, ks = series(fr, p, 'wiener')
-                y = lambda v, ref=w: np.sqrt(v / ref) if ratio else np.sqrt(v)
+                F = lambda z: np.array([E.fitting(q if p == 'seeing' else NOM_S) for q in z]) if fit else 0.0
+                y = lambda v, ref=w, z=x: np.sqrt((v + F(z)) / (ref + F(z))) if ratio else np.sqrt(v + F(z))
                 a.plot(x, y(w), color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
                 for q in KINDS:
                     _, v, _ = series(fr, p, q)
@@ -401,7 +403,7 @@ def plot():
                     else:
                         xr, vr, kr = series(RO[f], p, q)
                         wr = np.array([fr[k]['wiener'] for k in kr])
-                        a.plot(xr, y(vr, wr), '--', lw=0.9, color=S.CTRL[q], label=f'{S.NAME[q]}, re-optimised')
+                        a.plot(xr, y(vr, wr, xr), '--', lw=0.9, color=S.CTRL[q], label=f'{S.NAME[q]}, re-optimised')
                 a.axvline(NOM_S if p == 'seeing' else 1, color=S.GREY, lw=0.7, ls=':')
                 a.set_xscale('log')
                 a.xaxis.set_major_locator(FixedLocator(ticks[p]))
@@ -414,9 +416,9 @@ def plot():
                     a.set_xlabel(XL[p])
             n = fr['nominal']
             ax[i, 0].set_ylabel(f'{f:g} e$^-$/ms/subap\nrMod {n["rmod"]:.0f}, {n["fs"]:.0f} Hz\n'
-                                + ('residual / Wiener' if ratio else 'in-band residual [nm]'))
+                                + (('total' if fit else 'residual') + ' / Wiener' if ratio else 'in-band residual [nm]'))
             if ratio:
-                ax[i, 0].set_ylim(0.95, 2)
+                ax[i, 0].set_ylim(0.95, 1.6 if fit else 2)
             else:
                 ax[i, 0].set_yscale('log')
                 hi = max(np.sqrt(max(series(fr, p, q)[1][np.isfinite(series(fr, p, q)[1])].max() for q in KINDS))
@@ -435,23 +437,27 @@ def plot():
 
     main = ('seeing', 'flux', 'wind', 'ogest') if WITH_OG else ('seeing', 'flux', 'wind')
     figure(main, True, 'sensitivity_ratio')
+    figure(main, True, 'sensitivity_ratio_total', fit=True)
     figure(main, False, 'sensitivity_nm')
     if WITH_OG:
         figure(('ogest', 'ogtrue'), True, 'sensitivity_og')
     with open(f'{OUT}/sensitivity.csv', 'w') as fh:
         w = csv.writer(fh)
         w.writerow('flux_e parameter value wiener_nm leaky_nm iir2_nm leaky_reopt_nm '
-                   'iir2_reopt_nm leaky_over_wiener iir2_over_wiener leaky_reopt_over_wiener iir2_reopt_over_wiener leaky_loss_pct iir2_loss_pct leaky_linear_stable iir2_linear_stable fitting_nm'.split())
+                   'iir2_reopt_nm leaky_over_wiener iir2_over_wiener leaky_reopt_over_wiener iir2_reopt_over_wiener leaky_loss_pct iir2_loss_pct leaky_linear_stable iir2_linear_stable fitting_nm '
+                   'leaky_loss_total_pct iir2_loss_total_pct'.split())
         for f in FLUXES:
             for p in (*main, 'ogtrue'):
                 for x, k in zip(*series(FR[f], p, 'wiener')[::2]):
                     d, r = FR[f][k], RO[f].get(k, {})
+                    F = E.fitting(x if p == 'seeing' else NOM_S)
+                    best = {q: FR[f][key('ogest', 1.0)][q] if p == 'ogest' else r.get(q, np.nan) for q in KINDS}      # see the comment below
                     w.writerow([f, p, x, *(f'{np.sqrt(v):.3f}' for v in (d['wiener'], d['leaky'], d['iir2'], r.get('leaky', np.nan), r.get('iir2', np.nan))),
                                 *(f'{np.sqrt(u[q] / d["wiener"]) if q in u else np.nan:.4f}' for u in (d, r) for q in KINDS),
                                 # frozen / re-optimised; a wrong OG estimate: re-optimised = the nominal controller
-                                *(f'{100 * (np.sqrt(d[q] / (FR[f][key("ogest", 1.0)][q] if p == "ogest" else r.get(q, np.nan))) - 1):.2f}' for q in KINDS),
+                                *(f'{100 * (np.sqrt(d[q] / best[q]) - 1):.2f}' for q in KINDS),
                                 d.get('leaky_lin', ''), d.get('iir2_lin', ''),
-                                f'{np.sqrt(E.fitting(x if p == "seeing" else NOM_S)):.2f}'])
+                                f'{np.sqrt(F):.2f}', *(f'{100 * (np.sqrt((d[q] + F) / (best[q] + F)) - 1):.2f}' for q in KINDS)])
     print('saved', OUT)
 
 

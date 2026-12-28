@@ -4,7 +4,10 @@ shifted and rotated screens smooths the high spatial frequencies (40-60 cycles/p
 functions and the calibrations do not change. On-axis source at infinity only (no fov margin).
 band_angles (wind directions [deg], one per layer): the screens are limited to the band of the pupil grid (square, in the pupil axes),
 otherwise the fine pixels fold the power above its Nyquist frequency back below it (75-98 cycles/pupil: +23 % of the variance), and the
-mean loss of the two linear interpolations, sqrt((2 + cos(2 pi f)) / 3) in amplitude each, is compensated."""
+mean loss of the two linear interpolations, sqrt((2 + cos(2 pi f)) / 3) in amplitude each, is compensated.
+margin [pupil pixels]: layers wider than the pupil by this much on every side. Without it (default) the rotation by the wind direction
+takes edge pixels of the pupil from outside the window, where the phase is zero: up to ~1000 nm of error in the outer 0.5 px of the radius,
+1.5" fitting of 350 ekarus modes 60 nm instead of 46 (2026-12-28; the standard AtmoEvolution with fov = 0 has the same defect)."""
 import copy
 import numpy as np
 from specula.data_objects.layer import Layer
@@ -15,11 +18,11 @@ from specula.processing_objects.atmo_evolution import AtmoEvolution, ATMO_WAVELE
 
 class FineAtmoEvolution(AtmoEvolution):
     def __init__(self, simul_params: SimulParams, L0: float, heights: list, Cn2: list, oversampling: int = 2, screens_dir: str = "",
-                 pixel_phasescreens: int = 8192, seed: int = 1, band_angles: list = None, target_device_idx: int = None,
+                 pixel_phasescreens: int = 8192, seed: int = 1, band_angles: list = None, margin: int = 0, target_device_idx: int = None,
                  precision: int = None):
-        self.step, self.band_angles = int(oversampling), band_angles               # used by compute(), called by super().__init__
+        self.step, self.band_angles, self.margin = int(oversampling), band_angles, int(margin)               # used by compute(), called by super().__init__
         fine = copy.copy(simul_params)
-        fine.pixel_pupil, fine.pixel_pitch = simul_params.pixel_pupil * self.step, simul_params.pixel_pitch / self.step
+        fine.pixel_pupil, fine.pixel_pitch = (simul_params.pixel_pupil + 2 * self.margin) * self.step, simul_params.pixel_pitch / self.step
         super().__init__(fine, L0=L0, heights=heights, Cn2=Cn2, data_dir=screens_dir, fov=0.0, pixel_phasescreens=pixel_phasescreens,
                          seed=seed, target_device_idx=target_device_idx, precision=precision)
         self.n_coarse = simul_params.pixel_pupil
@@ -52,7 +55,8 @@ class FineAtmoEvolution(AtmoEvolution):
     def trigger_code(self):
         super().trigger_code()
         for c, f in zip(self.coarse_list, self.layer_list):
-            c.phaseInNm[:] = f.phaseInNm[::self.step, ::self.step][:self.n_coarse, :self.n_coarse]
+            crop = slice(self.margin, self.margin + self.n_coarse)
+            c.phaseInNm[:] = f.phaseInNm[::self.step, ::self.step][crop, crop]
 
     def post_trigger(self):
         super().post_trigger()

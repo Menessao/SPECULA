@@ -26,6 +26,7 @@ V_eff = (sum w V^(5/3))^(3/5) (all the speeds rescaled by one factor):
            at 430-540 Hz and nothing changed).
 Residuals are compared with the Wiener bound of the SAME condition: frozen / Wiener = total distance, frozen / re-optimised = cost of
 the error, re-optimised / Wiener = limit of the controller type (summary.png, summary.csv: extreme values of every case).
+Figures *_total: fitting error included in every residual (Wiener too); the others are in band.
 """
 import csv
 import json
@@ -377,7 +378,9 @@ def plot():
         fig.savefig(f'{OUT}/{name}.pdf')
         plt.close(fig)
 
-    def figure(cases, name):
+    F = lambda c, v: E.fitting(SEE * (1 + v) ** 0.6 if c == 'dome' else SEE)
+
+    def figure(cases, name, fit=False):
         fig, ax = S.fig_mm(30 + 45 * len(cases), 22 + 45 * len(Q.FLUXES), len(Q.FLUXES), len(cases), sharey='row', sharex='col', squeeze=False)
         for i, x in enumerate(Q.FLUXES):
             for a, c in zip(ax[i], cases):
@@ -385,7 +388,7 @@ def plot():
                 a.axhline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound')
                 for n in Q.KINDS:
                     for e, st, lab in (('', '-o', 'frozen'), ('_re', '--', 're-optimised')):
-                        y = [np.sqrt(at(c, x, z)[n + e].sum() / at(c, x, z)['wiener'].sum()) for z in v]
+                        y = [np.sqrt((at(c, x, z)[n + e].sum() + fit * F(c, z)) / (at(c, x, z)['wiener'].sum() + fit * F(c, z))) for z in v]
                         a.plot(range(len(v)) if slope else v, y, st, ms=3, lw=0.9 if e else 1.3, color=S.CTRL[n], label=f'{S.NAME[n]}, {lab}')
                 if slope:
                     a.set_xticks(range(len(v)), ['sim.', *(f'−{3 * z:.0f}/3' for z in v[1:])])
@@ -398,11 +401,12 @@ def plot():
                     a.set_title(info[c][0])
                 if i == len(Q.FLUXES) - 1:
                     a.set_xlabel(info[c][1])
-            ax[i, 0].set_ylabel(f'{x:g} e$^-$/ms/subap, {Q.nominal(x)[1]:.0f} Hz\nresidual / Wiener')
+            ax[i, 0].set_ylabel(f'{x:g} e$^-$/ms/subap, {Q.nominal(x)[1]:.0f} Hz\n' + ('total' if fit else 'residual') + ' / Wiener')
         save(fig, ax[0, 0], name)
 
-    figure(('spread', 'boiling', 'jet', 'dome', 'outer'), 'model_errors')
-    figure(('alias', 'slope_pp', 'slope_aa', 'slope_both', 'scint'), 'spectrum_errors')
+    for fit in (False, True):
+        figure(('spread', 'boiling', 'jet', 'dome', 'outer'), 'model_errors' + '_total' * fit, fit)
+        figure(('alias', 'slope_pp', 'slope_aa', 'slope_both', 'scint'), 'spectrum_errors' + '_total' * fit, fit)
     fig, ax = S.fig_mm(170, 25 + 45 * len(Q.FLUXES), len(Q.FLUXES), 2, sharex=True, sharey='row', squeeze=False)      # low modes vs L0
     m, v = np.arange(30), grid('outer')
     for i, x in enumerate(Q.FLUXES):
@@ -421,14 +425,16 @@ def plot():
     with open(f'{OUT}/model_errors.csv', 'w') as fh:
         w = csv.writer(fh)
         w.writerow(['flux_e', 'case', 'value', 'wiener_nm', *(f'{n}{e}_{u}' for u in ('nm', 'over_wiener') for e in ('', '_re') for n in Q.KINDS), 'leaky_loss_pct', 'iir2_loss_pct',
-                    *(f'{n}_loss_modes1-{LOW}_pct' for n in Q.KINDS)])
+                    *(f'{n}_loss_modes1-{LOW}_pct' for n in Q.KINDS),
+                    'fitting_nm', *(f'{n}_loss_total_pct' for n in Q.KINDS)])
         loss = lambda d, n, k=None: f'{100 * (np.sqrt(d[n][:k].sum() / d[n + "_re"][:k].sum()) - 1):.2f}'
         for x in Q.FLUXES:
             for c, z in [('nominal', 0.0)] + [(c, z) for c in CASES for z in CASES[c]]:
                 d = R[c][f'{x:g}|{z:.4g}']
                 w.writerow([x, c, f'{z:.4g}', *(f'{np.sqrt(d[q].sum()):.3f}' for q in ('wiener', 'leaky', 'iir2', 'leaky_re', 'iir2_re')),
                             *(f'{np.sqrt(d[n + e].sum() / d["wiener"].sum()):.4f}' for e in ('', '_re') for n in Q.KINDS),
-                            *(loss(d, n) for n in Q.KINDS), *(loss(d, n, LOW) for n in Q.KINDS)])
+                            *(loss(d, n) for n in Q.KINDS), *(loss(d, n, LOW) for n in Q.KINDS), f'{np.sqrt(F(c, z)):.2f}',
+                            *(f'{100 * (np.sqrt((d[n].sum() + F(c, z)) / (d[n + "_re"].sum() + F(c, z))) - 1):.2f}' for n in Q.KINDS)])
     summary(R)
     print('saved', OUT)
 
@@ -445,39 +451,43 @@ def summary(R):
                 d, e = fr[Q.key(c, z)], ro.get(Q.key(c, z), {})
                 # a wrong OG estimate: the best controller is the nominal one with the right estimate
                 best = {n: fr[Q.key('ogest', 1.0)][n] if c == 'ogest' else e.get(n, np.nan) for n in Q.KINDS}
-                rows.append((x, 'estimate', c, z, lab(c, z), d['wiener'], *(q[n] for n in Q.KINDS for q in (d, best))))
+                rows.append((x, 'estimate', c, z, lab(c, z), E.fitting(z if c == 'seeing' else SEE), d['wiener'], *(q[n] for n in Q.KINDS for q in (d, best))))
         for c, v in (('nominal', (0.0,)), *((c, v[-1:] if c in ('spread', 'boiling', 'dome', 'scint', 'slope_pp', 'slope_both') else (v[0], v[-1])) for c, v in CASES.items())):
             for z in v:
                 d = R[c][f'{x:g}|{z:.4g}']
-                rows.append((x, 'model', c, z, 'Nominal' if c == 'nominal' else lab(c, z), d['wiener'].sum(), *(d[n + e].sum() for n in Q.KINDS for e in ('', '_re'))))
+                rows.append((x, 'model', c, z, 'Nominal' if c == 'nominal' else lab(c, z), E.fitting(SEE * (1 + z) ** 0.6 if c == 'dome' else SEE), d['wiener'].sum(), *(d[n + e].sum() for n in Q.KINDS for e in ('', '_re'))))
     with open(f'{OUT}/summary.csv', 'w') as fh:
         w = csv.writer(fh)
-        w.writerow(['flux_e', 'type', 'case', 'value', 'wiener_nm', *(f'{n}_{q}' for n in Q.KINDS for q in ('frozen_nm', 'frozen_over_wiener', 'reopt_over_wiener', 'loss_vs_reopt_pct'))])
-        for x, t, c, z, _, W, *J in rows:
+        w.writerow(['flux_e', 'type', 'case', 'value', 'wiener_nm', *(f'{n}_{q}' for n in Q.KINDS for q in ('frozen_nm', 'frozen_over_wiener', 'reopt_over_wiener', 'loss_vs_reopt_pct')),
+                    'fitting_nm', *(f'{n}_{q}' for n in Q.KINDS for q in ('total_nm', 'total_over_wiener', 'loss_total_pct'))])
+        for x, t, c, z, _, F, W, *J in rows:
             w.writerow([x, t, c, f'{z:.4g}', f'{np.sqrt(W):.2f}', *(u for i in (0, 2) for u in (
-                f'{np.sqrt(J[i]):.2f}', f'{np.sqrt(J[i] / W):.3f}', f'{np.sqrt(J[i + 1] / W):.3f}', f'{100 * (np.sqrt(J[i] / J[i + 1]) - 1):.1f}'))])
-    fig, ax = S.fig_mm(60 + 45 * len(Q.FLUXES), 190, 1, len(Q.FLUXES), sharey=True)
-    top = 2.5
-    for a, x in zip(ax, Q.FLUXES):
-        sel = sorted((r for r in rows if r[0] == x), key=lambda r: (r[2] != 'nominal', r[1] == 'model'))
-        for i, (*_, W, lf, lr, jf, jr) in enumerate(sel):
-            for n, f_, r_, dy in (('leaky', lf, lr, -0.17), ('iir2', jf, jr, 0.17)):
-                y1, y0 = np.sqrt(f_ / W), np.sqrt(r_ / W)
-                a.plot([y0, min(y1, top)], [i + dy] * 2, color=S.CTRL[n], lw=1.6, alpha=0.5)
-                a.plot(y0, i + dy, 'o', ms=3.5, mfc='white', color=S.CTRL[n], label=f'{S.NAME[n]}, re-optimised' if i == 0 else None)
-                a.plot(min(y1, top) if np.isfinite(y1) else top, i + dy, 'o' if y1 < top else '>', ms=3.5, color=S.CTRL[n], label=f'{S.NAME[n]}, frozen' if i == 0 else None)
-                if not y1 < top:
-                    a.annotate(f'{y1:.1f}', (top, i + dy), xytext=(-5, 0), textcoords='offset points', ha='right', va='center', fontsize=6, color=S.CTRL[n])
-        a.axvline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound of the condition')
-        a.axhline(0.5, color=S.GREY, lw=0.6)
-        a.axhline(sum(r[1] == 'estimate' for r in sel) + 0.5, color=S.GREY, lw=0.6)
-        a.set(xlim=(0.97, top * 1.03), title=f'{x:g} e$^-$/ms/subap', xlabel='Residual / Wiener')
-    ax[0].set_yticks(range(len(sel)), [r[4] for r in sel], fontsize=7)
-    ax[0].invert_yaxis()
-    fig.legend(*ax[0].get_legend_handles_labels(), loc='outside lower center', ncol=5)
-    fig.savefig(f'{OUT}/summary.png')
-    fig.savefig(f'{OUT}/summary.pdf')
-    plt.close(fig)
+                f'{np.sqrt(J[i]):.2f}', f'{np.sqrt(J[i] / W):.3f}', f'{np.sqrt(J[i + 1] / W):.3f}', f'{100 * (np.sqrt(J[i] / J[i + 1]) - 1):.1f}')),
+                        f'{np.sqrt(F):.1f}', *(u for i in (0, 2) for u in (f'{np.sqrt(J[i] + F):.1f}', f'{np.sqrt((J[i] + F) / (W + F)):.3f}',
+                                                                          f'{100 * (np.sqrt((J[i] + F) / (J[i + 1] + F)) - 1):.1f}'))])
+    for fit in (False, True):
+        fig, ax = S.fig_mm(60 + 45 * len(Q.FLUXES), 190, 1, len(Q.FLUXES), sharey=True)
+        top = 1.8 if fit else 2.5
+        for a, x in zip(ax, Q.FLUXES):
+            sel = sorted((r for r in rows if r[0] == x), key=lambda r: (r[2] != 'nominal', r[1] == 'model'))
+            for i, (*_, F, W, lf, lr, jf, jr) in enumerate(sel):
+                for n, f_, r_, dy in (('leaky', lf, lr, -0.17), ('iir2', jf, jr, 0.17)):
+                    y1, y0 = (np.sqrt((q + fit * F) / (W + fit * F)) for q in (f_, r_))
+                    a.plot([y0, min(y1, top)], [i + dy] * 2, color=S.CTRL[n], lw=1.6, alpha=0.5)
+                    a.plot(y0, i + dy, 'o', ms=3.5, mfc='white', color=S.CTRL[n], label=f'{S.NAME[n]}, re-optimised' if i == 0 else None)
+                    a.plot(min(y1, top) if np.isfinite(y1) else top, i + dy, 'o' if y1 < top else '>', ms=3.5, color=S.CTRL[n], label=f'{S.NAME[n]}, frozen' if i == 0 else None)
+                    if not y1 < top:
+                        a.annotate(f'{y1:.1f}', (top, i + dy), xytext=(-5, 0), textcoords='offset points', ha='right', va='center', fontsize=6, color=S.CTRL[n])
+            a.axvline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound of the condition')
+            a.axhline(0.5, color=S.GREY, lw=0.6)
+            a.axhline(sum(r[1] == 'estimate' for r in sel) + 0.5, color=S.GREY, lw=0.6)
+            a.set(xlim=(0.97, top * 1.03), title=f'{x:g} e$^-$/ms/subap', xlabel=('Total' if fit else 'Residual') + ' / Wiener')
+        ax[0].set_yticks(range(len(sel)), [r[4] for r in sel], fontsize=7)
+        ax[0].invert_yaxis()
+        fig.legend(*ax[0].get_legend_handles_labels(), loc='outside lower center', ncol=5)
+        fig.savefig(f'{OUT}/summary{"_total" * fit}.png')
+        fig.savefig(f'{OUT}/summary{"_total" * fit}.pdf')
+        plt.close(fig)
 
 
 if __name__ == '__main__':
