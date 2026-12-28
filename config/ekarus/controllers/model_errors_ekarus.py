@@ -19,8 +19,13 @@ V_eff = (sum w V^(5/3))^(3/5) (all the speeds rescaled by one factor):
 - scint:   Fresnel filtering cos^2(pi lambda h f^2) of the phase and aliasing spectra, layer heights x the value (nominal: none).
            Spectrum only (user, 2026-12-26): no amplitude-induced error, OG, flux and noise unchanged;
 - alias:   aliasing spectrum alone stretched in frequency by the value (cutoff ratio to the turbulence), same power;
-- slope_pp, slope_aa, slope_both: roll-off nu^-p of turbulence, aliasing, both, instead of the nominal ~ nu^(-17/3): spectrum
-           x (nu / nu_c)^(17/3 - p) above the cutoff nu_c of each mode (95 % of int nu S), same variance per mode (user, 2026-12-26).
+- slope_pp, slope_aa, slope_both: roll-off nu^-p of turbulence, aliasing, both, same variance per mode (user, 2026-12-26).
+           Turbulence (nominal ~ nu^(-17/3)): spectrum x (nu / nu_c)^(17/3 - p) above the cutoff nu_c of each mode (95 % of int nu S).
+           Aliasing: NOT nu^(-17/3) in the simulated spectra (flat to 40-50 Hz, then nu^-2 ... nu^-3.6, steeper only above ~400 Hz):
+           replaced by nu^-p above its knee (half of the variance), so that -17/3 is a case too (2026-12-28; before, the tail started
+           at 430-540 Hz and nothing changed).
+Residuals are compared with the Wiener bound of the SAME condition: frozen / Wiener = total distance, frozen / re-optimised = cost of
+the error, re-optimised / Wiener = limit of the controller type (summary.png, summary.csv: extreme values of every case).
 """
 import csv
 import json
@@ -45,8 +50,8 @@ VDOME, LDOME = 0.5, 0.57
 P0, P = 17 / 3, (11 / 3, 8 / 3)
 CASES = dict(spread=(0.15, 0.3, 0.5), boiling=(0.1, 0.2, 0.35, 0.5), jet=(0.0, 0.5, 2.0, 3.0), dome=(0.1, 0.3, 0.6),
              outer=(10.0, 15.0, 50.0, 100.0), scint=(1.0, 2.0, 3.0), alias=(0.5, 0.7, 0.85, 1.2, 1.4, 2.0),
-             slope_pp=P, slope_aa=P, slope_both=P)
-NOMINAL = dict(jet=1.0, outer=25.0, alias=1.0, slope_pp=P0, slope_aa=P0, slope_both=P0)      # value of the nominal model (0: the others)
+             slope_pp=P, slope_aa=(P0, *P), slope_both=P)
+NOMINAL = dict(jet=1.0, outer=25.0, alias=1.0, slope_pp=P0)      # value of the nominal model (0: the others)
 SFLUX, SMODES = 100.0, (10,)                                              # flux and KL modes of the transfer figures
 LOW = 10                                                                   # low modes of the csv
 
@@ -156,6 +161,16 @@ def roll_off(nu, S_, p, q=0.95):
     return out * var(S_) / var(out)
 
 
+def alias_slope(nu, S_, p):
+    """aliasing (modes x frequencies) replaced by nu^-p above its knee (half of the variance), same variance."""
+    c = np.cumsum(S_, -1)
+    nk = nu[np.argmax(c >= c[:, -1:] / 2, -1)][:, None]
+    level = np.where((nu > nk / 2) & (nu <= nk), S_, 0).sum(-1, keepdims=True) / ((nu > nk / 2) & (nu <= nk)).sum(-1, keepdims=True)
+    out = np.where(nu <= nk, S_, level * np.maximum(nu / nk, 1) ** -p)
+    var = lambda x: x.sum(-1, keepdims=True) - x[:, :1] / 2
+    return out * var(S_) / var(out)
+
+
 def spectra(lib, case, val):
     """true spectra of one case"""
     if case == 'dome':
@@ -170,8 +185,9 @@ def spectra(lib, case, val):
         return sp
     sp = lib.mix(layers(lib))
     if case.startswith('slope'):
-        for k in ('pp', 'aa') if case == 'slope_both' else (case[-2:],):
-            sp.S[k] = roll_off(sp.nu, sp.S[k], val)
+        for k, tail in (('pp', roll_off), ('aa', alias_slope)):
+            if case[6:] in (k, 'both'):
+                sp.S[k] = tail(sp.nu, sp.S[k], val)
     return sp
 
 
@@ -240,7 +256,7 @@ def edges(lib):
 
 def transfer(mode, kind, ctrl, case, cell, s, x, g):
     """spectra [nm^2/Hz, one-sided] of one mode as the loop sees them (aliasing and noise in phase units), |RTF|^2, |NTF|^2 and
-    residual [nm] of the frozen controller and of the one re-optimised for these spectra (OG cases: frozen only)"""
+    residual [nm] of the frozen controller, of the one re-optimised for these spectra (not in the OG cases) and of their Wiener bound"""
     rm, fs, m = cell.rm, cell.fs, mode - 1
     if case.startswith('og'):
         w_nom = Q.frozen(cell, ctrl, s, x, full=True)[1]
@@ -252,21 +268,27 @@ def transfer(mode, kind, ctrl, case, cell, s, x, g):
         og, gain = Q.og_at(rm, s, Q.frozen(cell, ctrl, s, x, full=True)[1]), np.ones(E.NMODES)
         L = cell.loop(s, x, og)
 
+    ab = lambda F, L: [bk.n((T.abs() ** 2)[0]) for T in (1 - F * L.Pd, F * L.Pd)]
+
     def tf(L, c, i, k=1.0):
         F = (Fc := L._poly(k * c.b[i:i + 1]) / L._poly(c.a[i:i + 1])) / (1 + Fc * L.Pd)
-        return [bk.n((T.abs() ** 2)[0]) for T in (1 - F * L.Pd, F * L.Pd)]
+        return ab(F, L)
 
     kr = (A.r0_from_seeing(s) / cell.r0) ** (-5 / 3)
     va = Q.alias_var(rm, s)[m] / Q.og_perfect(rm, s)[m] ** 2
     d = dict(f=bk.n(L.w) * fs, turbulence=bk.n(cell.L._S('pp', L.w)[m].real) * kr * 2 / fs, aliasing=bk.n(cell.Aa[m]) * va * 2 / fs,
              noise=np.full(len(L.w), 2 * Q.noise(rm, s, x, fs)[m] / og[m] ** 2 / fs), frozen=tf(L, ctrl, m, gain[m]),
-             nm=[np.sqrt(L.cost(ctrl, gain=gain[:, None])[m])])
+             nm=dict(frozen=np.sqrt(L.cost(ctrl, gain=gain[:, None])[m])))
+    gt = g if case == 'ogtrue' else 1.0                                     # Wiener bound of this condition, at its own OG
+    L = cell.loop(s, x, Q.og_at(rm, s, Q.wiener(cell, s, x, gt, full=True)[1]), gt, modes=[m])
+    W = L.bound('siso', return_filter=True)
+    d['wiener'], d['nm']['wiener'] = ab(W['F'], L), np.sqrt(W['J'][0])
     if not case.startswith('og'):
         modes = np.union1d(E.SUBM, [m])
         L = cell.loop(s, x, Q.og_at(rm, s, Q.LL.mode_weighted(Q.reopt(cell, s, x, kind))), modes=modes)
         c, i = L.optimize(kind), int(np.searchsorted(modes, m))
         d['reopt'] = tf(L, c, i)
-        d['nm'].append(np.sqrt(c.J[i]))
+        d['nm']['reopt'] = np.sqrt(c.J[i])
     return d
 
 
@@ -275,8 +297,8 @@ LABEL = dict(seeing=('Seeing', '{:g}"', '1.5"'), flux=('Flux', '×{:g}', '×1'),
              spread=('Wind-speed spread', 'σ(ln V) {:g}', 'no spread'), boiling=('Boiling', 'σ$_V$/V {:g}', 'no boiling'),
              jet=('Cn² of the fast layers', '×{:g}', '×1'), dome=('Dome seeing', '+{:.0%} Cn²', 'no dome'), outer=('Outer scale', '{:g} m', '25 m'),
              scint=('Fresnel filtering', 'heights ×{:g}', 'none'), alias=('Aliasing cutoff', '×{:g}', '×1'),
-             slope_pp=('Roll-off of the turbulence', '−{:.0f}/3', '−17/3'), slope_aa=('Roll-off of the aliasing', '−{:.0f}/3', '−17/3'),
-             slope_both=('Roll-off of turbulence and aliasing', '−{:.0f}/3', '−17/3'))
+             slope_pp=('Roll-off of the turbulence', '−{:.0f}/3', '−17/3'), slope_aa=('Roll-off of the aliasing', '−{:.0f}/3', 'simulated'),
+             slope_both=('Roll-off of turbulence and aliasing', '−{:.0f}/3', 'simulated'))
 CHANGES = dict(turbulence=('seeing', 'wind', 'spread', 'boiling', 'jet', 'dome', 'outer', 'scint', 'slope_pp', 'slope_both'),
                aliasing=('seeing', 'wind', 'spread', 'boiling', 'jet', 'dome', 'outer', 'scint', 'alias', 'slope_aa', 'slope_both'))
 
@@ -290,8 +312,9 @@ def plot_transfer(mode):
     D = {}
     for c, v, cell, s, x, g in edges(Library()):
         D.setdefault(c, []).append((v, {k: transfer(mode, k, ct[k], c, cell, s, x, g) for k in Q.KINDS}))
-        print(c, f'{v:.4g}', {k: [round(float(z), 3) for z in D[c][-1][1][k]['nm']] for k in Q.KINDS}, flush=True)
+        print(c, f'{v:.4g}', {k: {q: round(float(z), 3) for q, z in D[c][-1][1][k]['nm'].items()} for k in Q.KINDS}, flush=True)
         torch.cuda.empty_cache()
+    rel = lambda d, q: f'{d["nm"][q]:.2f} nm ({d["nm"][q] / d["nm"]["wiener"]:.2f} W)'
     nom, cols = D.pop('nominal')[0][1], ('#2A78D6', '#D95319')
     os.makedirs(f'{OUT}/transfer', exist_ok=True)
     with PdfPages(f'{OUT}/transfer_mode{mode}.pdf') as pdf:
@@ -310,12 +333,14 @@ def plot_transfer(mode):
                             d = d[k]
                             if c in CHANGES[q] if q != 'noise' else abs(d[q][0] / n[q][0] - 1) > 0.05:
                                 a.plot(d['f'][1:], d[q][1:], color=e, lw=0.8, ls='-' if q != 'aliasing' else (0, (4, 1)), alpha=0.75, label=f'{q}, {lab}')
-                    y.plot(n['f'][1:], n['frozen'][tf][1:], color='k', lw=1.7, label=f'design ({v0}): {n["nm"][0]:.2f} nm')
+                    y.plot(n['f'][1:], n['frozen'][tf][1:], color='k', lw=1.7, label=f'design ({v0}): {rel(n, "frozen")}')
+                    y.plot(n['f'][1:], n['wiener'][tf][1:], color='k', lw=1.0, ls=':', label=f'Wiener ({v0}): {n["nm"]["wiener"]:.2f} nm')
                     for (_, d), e, lab in zip(D[c], cols, t):
                         d = d[k]
                         og = 'reopt' not in d
                         y.plot(d['f'][1:], d['frozen' if og else 'reopt'][tf][1:], color=e, lw=1.6, ls='-' if og else (0, (5, 1.5)),
-                               label=f'{lab}: frozen {d["nm"][0]:.2f} nm' + ('' if og else f', re-optimised {d["nm"][1]:.2f} nm'))
+                               label=f'{lab}: frozen {rel(d, "frozen")}' + ('' if og else f', re-optimised {rel(d, "reopt")}'))
+                        y.plot(d['f'][1:], d['wiener'][tf][1:], color=e, lw=1.1, ls=':', label=f'{lab}: Wiener {d["nm"]["wiener"]:.2f} nm')
                     y.axhline(1, color=S.GREY, lw=0.6, ls=':')
                     y.set(yscale='log', ylim=lim_tf, ylabel=('|RTF|$^2$', '|NTF|$^2$')[tf])
                     y.grid(False)
@@ -323,7 +348,7 @@ def plot_transfer(mode):
                     a.set_title(f'{S.NAME[k]}: ' + ('turbulence and |RTF|$^2$', 'noise, aliasing and |NTF|$^2$')[tf])
                     a.legend(loc='upper left' if tf else 'lower left', fontsize=7, frameon=False)
                     if not tf:
-                        y.legend(loc='lower right', fontsize=7, frameon=True, framealpha=0.85, edgecolor='none')
+                        y.legend(loc='lower right', fontsize=6, frameon=True, framealpha=0.85, edgecolor='none')
             for a in ax[1]:
                 a.set_xlabel('Frequency [Hz]')
             fig.suptitle(f'{title} — KL mode {mode}, {SFLUX:g} e$^-$/ms/subap, rMod {rm:.0f}, {fs:.0f} Hz', fontsize=10)
@@ -339,7 +364,7 @@ def plot():
     num = FuncFormatter(lambda v, _: f'{v:g}')
     R = {c: {k: {q: np.array(v) for q, v in d.items()} for k, d in json.load(open(f'{OUT}/run_{c}.json')).items()} for c in ('nominal', *CASES)}
     at = lambda c, x, v: R['nominal'][f'{x:g}|0'] if v == NOMINAL.get(c, 0.0) else R[c][f'{x:g}|{v:.4g}']
-    grid = lambda c: sorted((*CASES[c], NOMINAL.get(c, 0.0)), reverse=c[:5] == 'slope')
+    grid = lambda c: [NOMINAL.get(c, 0.0), *CASES[c]] if c[:5] == 'slope' else sorted((*CASES[c], NOMINAL.get(c, 0.0)))
     info = dict(spread=('Wind-speed spread', 'σ(ln V)'), boiling=('Boiling', 'σ$_V$ / V'),
                 jet=('Fast-layer Cn²', 'Cn² of the 16–34 m/s layers / nominal'), dome=('Dome seeing', 'Dome Cn² / atmosphere'),
                 outer=('Outer scale', '$L_0$ [m]'), scint=('Fresnel filtering', 'Layer heights / nominal (0: none)'),
@@ -363,7 +388,7 @@ def plot():
                         y = [np.sqrt(at(c, x, z)[n + e].sum() / at(c, x, z)['wiener'].sum()) for z in v]
                         a.plot(range(len(v)) if slope else v, y, st, ms=3, lw=0.9 if e else 1.3, color=S.CTRL[n], label=f'{S.NAME[n]}, {lab}')
                 if slope:
-                    a.set_xticks(range(3), ['−17/3', '−11/3', '−8/3'])
+                    a.set_xticks(range(len(v)), ['sim.', *(f'−{3 * z:.0f}/3' for z in v[1:])])
                 elif c in ('alias', 'outer'):
                     a.set_xscale('log')
                     a.xaxis.set_major_locator(FixedLocator((0.5, 0.7, 1, 1.4, 2) if c == 'alias' else v))
@@ -395,15 +420,64 @@ def plot():
     save(fig, ax[0, 0], 'outer_scale', 3)
     with open(f'{OUT}/model_errors.csv', 'w') as fh:
         w = csv.writer(fh)
-        w.writerow(['flux_e', 'case', 'value', 'wiener_nm', *(f'{n}{e}_nm' for e in ('', '_re') for n in Q.KINDS), 'leaky_loss_pct', 'iir2_loss_pct',
+        w.writerow(['flux_e', 'case', 'value', 'wiener_nm', *(f'{n}{e}_{u}' for u in ('nm', 'over_wiener') for e in ('', '_re') for n in Q.KINDS), 'leaky_loss_pct', 'iir2_loss_pct',
                     *(f'{n}_loss_modes1-{LOW}_pct' for n in Q.KINDS)])
         loss = lambda d, n, k=None: f'{100 * (np.sqrt(d[n][:k].sum() / d[n + "_re"][:k].sum()) - 1):.2f}'
         for x in Q.FLUXES:
             for c, z in [('nominal', 0.0)] + [(c, z) for c in CASES for z in CASES[c]]:
                 d = R[c][f'{x:g}|{z:.4g}']
                 w.writerow([x, c, f'{z:.4g}', *(f'{np.sqrt(d[q].sum()):.3f}' for q in ('wiener', 'leaky', 'iir2', 'leaky_re', 'iir2_re')),
+                            *(f'{np.sqrt(d[n + e].sum() / d["wiener"].sum()):.4f}' for e in ('', '_re') for n in Q.KINDS),
                             *(loss(d, n) for n in Q.KINDS), *(loss(d, n, LOW) for n in Q.KINDS)])
+    summary(R)
     print('saved', OUT)
+
+
+def summary(R):
+    """extreme values of every case, frozen and re-optimised, relative to the Wiener bound of the same condition"""
+    import matplotlib.pyplot as plt
+    rows, lab = [], lambda c, v: f'{LABEL[c][0]}, {LABEL[c][1].format(v * 3 if c[:5] == "slope" else v)}'
+    for x in Q.FLUXES:
+        fr, ro = Q.load(f'frozen_{x:g}'), Q.load(f'reopt_{x:g}')
+        for c, v in (('seeing', (Q.SEE[0], Q.SEE[-1])), ('flux', (Q.FX[0], Q.FX[-1])), ('wind', (Q.WIND[0], Q.WIND[-1])),
+                     ('ogest', (Q.OGE[0], Q.OGE[-1])), ('ogtrue', (Q.OGT[0], Q.OGT[-1]))):
+            for z in v:
+                d, e = fr[Q.key(c, z)], ro.get(Q.key(c, z), {})
+                # a wrong OG estimate: the best controller is the nominal one with the right estimate
+                best = {n: fr[Q.key('ogest', 1.0)][n] if c == 'ogest' else e.get(n, np.nan) for n in Q.KINDS}
+                rows.append((x, 'estimate', c, z, lab(c, z), d['wiener'], *(q[n] for n in Q.KINDS for q in (d, best))))
+        for c, v in (('nominal', (0.0,)), *((c, v[-1:] if c in ('spread', 'boiling', 'dome', 'scint', 'slope_pp', 'slope_both') else (v[0], v[-1])) for c, v in CASES.items())):
+            for z in v:
+                d = R[c][f'{x:g}|{z:.4g}']
+                rows.append((x, 'model', c, z, 'Nominal' if c == 'nominal' else lab(c, z), d['wiener'].sum(), *(d[n + e].sum() for n in Q.KINDS for e in ('', '_re'))))
+    with open(f'{OUT}/summary.csv', 'w') as fh:
+        w = csv.writer(fh)
+        w.writerow(['flux_e', 'type', 'case', 'value', 'wiener_nm', *(f'{n}_{q}' for n in Q.KINDS for q in ('frozen_nm', 'frozen_over_wiener', 'reopt_over_wiener', 'loss_vs_reopt_pct'))])
+        for x, t, c, z, _, W, *J in rows:
+            w.writerow([x, t, c, f'{z:.4g}', f'{np.sqrt(W):.2f}', *(u for i in (0, 2) for u in (
+                f'{np.sqrt(J[i]):.2f}', f'{np.sqrt(J[i] / W):.3f}', f'{np.sqrt(J[i + 1] / W):.3f}', f'{100 * (np.sqrt(J[i] / J[i + 1]) - 1):.1f}'))])
+    fig, ax = S.fig_mm(60 + 45 * len(Q.FLUXES), 190, 1, len(Q.FLUXES), sharey=True)
+    top = 2.5
+    for a, x in zip(ax, Q.FLUXES):
+        sel = sorted((r for r in rows if r[0] == x), key=lambda r: (r[2] != 'nominal', r[1] == 'model'))
+        for i, (*_, W, lf, lr, jf, jr) in enumerate(sel):
+            for n, f_, r_, dy in (('leaky', lf, lr, -0.17), ('iir2', jf, jr, 0.17)):
+                y1, y0 = np.sqrt(f_ / W), np.sqrt(r_ / W)
+                a.plot([y0, min(y1, top)], [i + dy] * 2, color=S.CTRL[n], lw=1.6, alpha=0.5)
+                a.plot(y0, i + dy, 'o', ms=3.5, mfc='white', color=S.CTRL[n], label=f'{S.NAME[n]}, re-optimised' if i == 0 else None)
+                a.plot(min(y1, top) if np.isfinite(y1) else top, i + dy, 'o' if y1 < top else '>', ms=3.5, color=S.CTRL[n], label=f'{S.NAME[n]}, frozen' if i == 0 else None)
+                if not y1 < top:
+                    a.annotate(f'{y1:.1f}', (top, i + dy), xytext=(-5, 0), textcoords='offset points', ha='right', va='center', fontsize=6, color=S.CTRL[n])
+        a.axvline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound of the condition')
+        a.axhline(0.5, color=S.GREY, lw=0.6)
+        a.axhline(sum(r[1] == 'estimate' for r in sel) + 0.5, color=S.GREY, lw=0.6)
+        a.set(xlim=(0.97, top * 1.03), title=f'{x:g} e$^-$/ms/subap', xlabel='Residual / Wiener')
+    ax[0].set_yticks(range(len(sel)), [r[4] for r in sel], fontsize=7)
+    ax[0].invert_yaxis()
+    fig.legend(*ax[0].get_legend_handles_labels(), loc='outside lower center', ncol=5)
+    fig.savefig(f'{OUT}/summary.png')
+    fig.savefig(f'{OUT}/summary.pdf')
+    plt.close(fig)
 
 
 if __name__ == '__main__':

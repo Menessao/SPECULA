@@ -441,12 +441,13 @@ def plot():
     with open(f'{OUT}/sensitivity.csv', 'w') as fh:
         w = csv.writer(fh)
         w.writerow('flux_e parameter value wiener_nm leaky_nm iir2_nm leaky_reopt_nm '
-                   'iir2_reopt_nm leaky_loss_pct iir2_loss_pct leaky_linear_stable iir2_linear_stable fitting_nm'.split())
+                   'iir2_reopt_nm leaky_over_wiener iir2_over_wiener leaky_reopt_over_wiener iir2_reopt_over_wiener leaky_loss_pct iir2_loss_pct leaky_linear_stable iir2_linear_stable fitting_nm'.split())
         for f in FLUXES:
             for p in (*main, 'ogtrue'):
                 for x, k in zip(*series(FR[f], p, 'wiener')[::2]):
                     d, r = FR[f][k], RO[f].get(k, {})
                     w.writerow([f, p, x, *(f'{np.sqrt(v):.3f}' for v in (d['wiener'], d['leaky'], d['iir2'], r.get('leaky', np.nan), r.get('iir2', np.nan))),
+                                *(f'{np.sqrt(u[q] / d["wiener"]) if q in u else np.nan:.4f}' for u in (d, r) for q in KINDS),
                                 # frozen / re-optimised; a wrong OG estimate: re-optimised = the nominal controller
                                 *(f'{100 * (np.sqrt(d[q] / (FR[f][key("ogest", 1.0)][q] if p == "ogest" else r.get(q, np.nan))) - 1):.2f}' for q in KINDS),
                                 d.get('leaky_lin', ''), d.get('iir2_lin', ''),
