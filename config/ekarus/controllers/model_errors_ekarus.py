@@ -466,28 +466,44 @@ def summary(R):
                         f'{np.sqrt(F):.1f}', *(u for i in (0, 2) for u in (f'{np.sqrt(J[i] + F):.1f}', f'{np.sqrt((J[i] + F) / (W + F)):.3f}',
                                                                           f'{100 * (np.sqrt((J[i] + F) / (J[i + 1] + F)) - 1):.1f}'))])
     for fit in (False, True):
-        fig, ax = S.fig_mm(60 + 45 * len(Q.FLUXES), 190, 1, len(Q.FLUXES), sharey=True)
-        top = 1.8 if fit else 2.5
-        for a, x in zip(ax, Q.FLUXES):
-            sel = sorted((r for r in rows if r[0] == x), key=lambda r: (r[2] != 'nominal', r[1] == 'model'))
-            for i, (*_, F, W, lf, lr, jf, jr) in enumerate(sel):
-                for n, f_, r_, dy in (('leaky', lf, lr, -0.17), ('iir2', jf, jr, 0.17)):
-                    y1, y0 = (np.sqrt((q + fit * F) / (W + fit * F)) for q in (f_, r_))
-                    a.plot([y0, min(y1, top)], [i + dy] * 2, color=S.CTRL[n], lw=1.6, alpha=0.5)
-                    a.plot(y0, i + dy, 'o', ms=3.5, mfc='white', color=S.CTRL[n], label=f'{S.NAME[n]}, re-optimised' if i == 0 else None)
-                    a.plot(min(y1, top) if np.isfinite(y1) else top, i + dy, 'o' if y1 < top else '>', ms=3.5, color=S.CTRL[n], label=f'{S.NAME[n]}, frozen' if i == 0 else None)
-                    if not y1 < top:
-                        a.annotate(f'{y1:.1f}', (top, i + dy), xytext=(-5, 0), textcoords='offset points', ha='right', va='center', fontsize=6, color=S.CTRL[n])
-            a.axvline(1, color=S.CTRL['wiener'], lw=1.6, label='Wiener bound of the condition')
-            a.axhline(0.5, color=S.GREY, lw=0.6)
-            a.axhline(sum(r[1] == 'estimate' for r in sel) + 0.5, color=S.GREY, lw=0.6)
-            a.set(xlim=(0.97, top * 1.03), title=f'{x:g} e$^-$/ms/subap', xlabel=('Total' if fit else 'Residual') + ' / Wiener')
-        ax[0].set_yticks(range(len(sel)), [r[4] for r in sel], fontsize=7)
-        ax[0].invert_yaxis()
-        fig.legend(*ax[0].get_legend_handles_labels(), loc='outside lower center', ncol=5)
-        fig.savefig(f'{OUT}/summary{"_total" * fit}.png')
-        fig.savefig(f'{OUT}/summary{"_total" * fit}.pdf')
-        plt.close(fig)
+        summary_figure(rows, fit)
+
+
+def summary_figure(rows, fit, fluxes=(10.0, 100.0)):
+    """distance from the Wiener bound: limit of the controller type (light) + loss of the frozen controller (dark), at the size of the note"""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    small = ('dome', 'scint', 'outer', 'alias', 'slope_aa')
+    show = ((0, 'Nominal', ('nominal',), None),
+            (1.4, 'OG underestimated ×2', ('ogest',), 2), (2.4, 'OG overestimated ×2', ('ogest',), 0.5), (3.4, 'Flux ×0.1', ('flux',), 0.1), (4.4, 'Flux ×10', ('flux',), 10),
+            (5.4, 'Wind ×2', ('wind',), 2), (6.4, 'Wind ×0.5', ('wind',), 0.5), (7.4, 'Seeing 1–2"', ('seeing',), None),
+            (8.8, 'No fast layers', ('jet',), 0), (9.8, 'Turbulence roll-off −8/3', ('slope_pp',), None), (10.8, 'Wind-speed spread', ('spread',), None),
+            (11.8, 'Boiling', ('boiling',), None), (12.8, 'All the others (worst)', small, None))
+    top = 60 if fit else 115
+    fig, ax = S.fig_mm(172, 118, 1, len(fluxes), sharey=True)
+    for a, x in zip(ax, fluxes):
+        for y, _, cs, z in show:
+            sel = [r for r in rows if r[0] == x and r[2] in cs and (z is None or np.isclose(r[3], z))]
+            assert sel, (x, cs, z)
+            for n, k, dy in (('leaky', 7, -0.2), ('iir2', 9, 0.2)):
+                f, r0 = max((tuple(100 * (np.sqrt((r[k + j] + fit * r[5]) / (r[6] + fit * r[5])) - 1) for j in (0, 1)) for r in sel), key=lambda q: q[0])
+                r0 = min(r0, f)                                         # frozen and re-optimised equal within the optimiser tolerance
+                a.barh(y + dy, min(r0, top), 0.38, color=S.CTRL[n], alpha=0.35, lw=0)
+                a.barh(y + dy, min(f, top) - min(r0, top), 0.38, left=min(r0, top), color=S.CTRL[n], lw=0)
+                if f > top:
+                    a.text(top * 0.985, y + dy, f'{f:.0f} %', ha='right', va='center', fontsize=7, color='white', fontweight='bold')
+        for y in (0.7, 8.1):
+            a.axhline(y, color=S.GREY, lw=0.6)
+        a.grid(axis='y', visible=False)
+        a.set(xlim=(0, top), title=f'{x:g} e$^-$/ms/subap', xlabel=('Total residual' if fit else 'Residual') + ' above the Wiener bound [%]')
+        a.tick_params(axis='y', length=0)
+    ax[0].set_yticks([q[0] for q in show], [q[1] for q in show], fontsize=9)
+    ax[0].set_ylim(13.4, -0.6)
+    fig.legend(handles=[Patch(color=S.CTRL[n], alpha=al, lw=0, label=f'{S.NAME[n]}: {t}') for n in Q.KINDS for al, t in ((0.35, 're-optimised'), (1, 'added by freezing'))],
+               loc='outside lower center', ncol=4, fontsize=8)
+    for e in ('png', 'pdf'):
+        fig.savefig(f'{OUT}/summary{"_total" * fit}.{e}')
+    plt.close(fig)
 
 
 if __name__ == '__main__':

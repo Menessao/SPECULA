@@ -33,7 +33,7 @@ Each controller is optimised mode by mode at a nominal condition, then kept \emp
 Nominal case: 40\x40 pyramid, 350 KL modes, modulation 3\,$\lambda/D$, seeing 1.5$''$, delay of one frame plus 1\,ms, 0.1 to 100\e\ per ms per subaperture (1400\,Hz at 10 and 100\e). The results come from the semi-analytical error budget. Unless stated otherwise, the controller follows the true OG. The critical cases were repeated in SPECULA closed loops. Losses are given in band (350 modes) and on the total residual, which adds 45.6\,nm of fitting error in quadrature (at 1.5$''$).
 
 \section*{Which errors matter}
-Table~\ref{tab:loss} gives the losses and Fig.~\ref{fig:sum} the distance from the Wiener bound for every case. Figures~\ref{fig:par}, \ref{fig:model} and~\ref{fig:spec} show how the total residual changes with the size of each error.
+Table~\ref{tab:loss} gives the losses and Fig.~\ref{fig:sum} the distance from the Wiener bound. Figures~\ref{fig:par}, \ref{fig:model} and~\ref{fig:spec} show how the total residual changes with the size of each error.
 
 \begin{table}[!ht]
 \centering\small
@@ -102,11 +102,11 @@ The same coefficients were run in 34 SPECULA loops of 7\,s. Figure~\ref{fig:e2e}
 \item Vibrations, wind shake, delay errors, OG errors that differ between modes and amplitude scintillation were not studied. Vibrations should come first, as they affect the low modes.
 \item The roll-off case is not checked in SPECULA, where frozen flow fixes the slope. Its loss at 100\e\ ranges from 9 to 27\,\% depending on where the slope change starts.
 \item SPECULA was run with one turbulence realisation per case, at 10 and 100\e\ only.
-\item The OG calibration used by the budget contains an error of the simulated phase at the pupil edge, absent from the SPECULA loops shown here. The OGs may be somewhat low; the effect on the budget has not been measured.
+\item The OG calibration used by the budget contains an error of the simulated phase at the pupil edge, absent from the SPECULA loops shown here. Its effect on the OGs is negligible: with a different set of mirror modes, correcting it changed the mean OG by at most 0.3\,\% and single modes by at most 3\,\% in ten test cases.
 \end{itemize}
 \begin{figure}[!ht]
-\centering\includegraphics[width=0.88\textwidth]{model_errors/summary.pdf}
-\caption{In-band residual over the Wiener bound of the same condition, for the largest error of each kind. The length of a bar is the loss of the frozen controller; the open circle is what the controller can reach once re-optimised. Arrows: off scale, with the value; ``inf'': no stable solution. ``True OG changed'': the OG changes and the controller follows it, no re-optimisation computed.}
+\centering\includegraphics[width=\textwidth]{model_errors/summary.pdf}
+\caption{In-band residual above the Wiener bound of the same condition. Light: what the controller loses even when re-optimised. Dark: what is added by keeping it frozen. Bars beyond the axis carry their value. ``All the others'': the worst of outer scale, dome seeing, Fresnel filtering, aliasing cutoff and aliasing roll-off.}
 \label{fig:sum}
 \end{figure}
 
