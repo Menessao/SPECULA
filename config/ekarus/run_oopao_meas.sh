@@ -32,18 +32,9 @@ job 0 og_a og_extend.py 40:300 $B 3 5 & job 1 og_b og_extend.py 40:300 $B 4 & jo
 check "BUDGET OG"
 bash run_all_ekarus.sh; grep -h '^ERROR' $R/eb_ekarus/run_all.log | sed 's/^/FAILED /'
 check BUDGETS
-laws() {  # GPU NSUB
-  export AO_DEVICE=cuda:$1 NSUB=$2; local o=$L/laws_$2.log; cd controllers; : > $o
-  r() { python -u "$@" >> $o 2>&1 || echo "FAILED laws $NSUB $*"; }
-  r controller_laws.py run 10 15 20
-  for m in margin none; do
-    [ $m = none ] && export MARGIN=none
-    for k in leaky iir2; do r controller_laws.py fit $k; r family_pca.py trend $k; r family_pca.py spikes $k; r family_pca.py pca $k; done
-    for x in plot formulas check; do r controller_laws.py $x; done
-    for x in plot check spectra; do r family_pca.py $x; done
-  done
-}
-(laws 0 40) & (laws 1 20) & wait
+laws() { bash controllers/run_laws.sh "$@" | sed 's/^UNSTABLE/FAILED unstable/'; }   # GPU NSUB:NMODES:LATENCY_US:FS ...; new OG: move the old opt_*.npz away first
+laws 0 40:300:1000:{1400,1000,500} 20:220:720:{1250,750} 40:220:1000:{1400,1000,500} &
+laws 1 40:300:1000:{1250,750} 20:220:720:{1400,1000,500} 40:220:1000:{1250,750} & wait
 check LAWS
 job 0 og_e og_extend.py 40:300 & job 1 og_f og_extend.py 40:220 --rmods 3 2 & job 1 og_g og_extend.py 40:220 --rmods 4 5 6 & job 0 og_h og_extend.py 20:220 & job 0 og_i og_extend.py 20:150 & wait
 check "WIDE OG"

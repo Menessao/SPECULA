@@ -159,7 +159,9 @@ def alias_var(rm, s):
 
 
 def og_file(rm, s, c):
-    return f'{CAL}/optgains/pyr{rm:.1f}_{N}x{N}_s{seeing_tag(s)}_{NMODES}modes_{c if LL.is_loop(c) else level_tag(c)}_og_pl.fits'
+    t = f'{CAL}/optgains/pyr{rm:.1f}_{N}x{N}_s{seeing_tag(s)}_{NMODES}modes_{c if LL.is_loop(c) else level_tag(c)}'
+    p = f'{t}_poke{EK.NM[N]}_og_pl.fits'                                        # og_extend.py, fewer modes in the loop: more of them poked
+    return p if NMODES < EK.NM[N] and os.path.exists(p) else f'{t}_og_pl.fits'
 
 
 def pcim_file(rm, s, c):
