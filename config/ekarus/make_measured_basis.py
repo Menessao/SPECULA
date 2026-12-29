@@ -25,7 +25,7 @@ SIM = 'sim' in sys.argv
 if SIM:
     NEW = '/raid1/mmenessini/calibration/ekarus_oopao_sim'
 IFS, MASK, CMD = 'data/reordered_DM468_iffs.fits', 'data/IFmask.fits', 'm2c/M2C_KL_OOPAO_central_obstruction.npy'
-DIA, OVER, CASES = 0.98, 4, (54, 220, 300, 350)
+DIA, OVER, CASES = 0.98, 4, (54, 150, 220, 300, 350)
 
 def measured(pup):
     """measured IFs on the pupil: (actuators, pupil pixels)"""

@@ -30,3 +30,5 @@ GRID_LEVELS = {n: (PERFECT,) + tuple(v) for n, v in GRID_LEVELS.items()}
 LOOP_LEVELS = {40: ('e1000', 'e3.16', 'e0.1', 'e0.01'), 20: ('e1000', 'e1', 'e0.1', 'e0.01'),
                10: ('e1000', 'e0.316', 'e0.0316', 'e0.01')}
 CALIB_LEVELS = {n: (PERFECT,) + v for n, v in LOOP_LEVELS.items()}
+# PCA and probe study over more conditions (og_extend.py, og_pca.py wide): one more flux, not used by the budget (user, 2026-12-29)
+WIDE_LEVELS = {n: v[:2] + ('e30',) + v[2:] if n > 10 else v for n, v in CALIB_LEVELS.items()}

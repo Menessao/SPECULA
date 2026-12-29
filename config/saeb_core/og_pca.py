@@ -1,7 +1,7 @@
 """Check and PCA of the production optical gains (levels.CALIB_LEVELS: closed loops + perfect correction), all rMods, seeings and levels.
 usage: python og_pca.py dx|sx|ekarus [check]     check: only verify that every curve is there, finite and positive (exit status 1 if not)
-       python og_pca.py ekarus wide [check]      40x40 and 20x20 at rMod 2-6 and 1-2" in steps of 0.25"; 40x40 controlling 350 (OOPAO modes: 300) and 220 modes
-                                                 together (curves of ekarus/og_extend.py, the same modes poked in both)
+       python og_pca.py ekarus wide [check]      40x40 and 20x20 at rMod 2-6 and 1-2" in steps of 0.25"; 40x40 controlling 350 (OOPAO modes: 300) and 220 modes,
+                                                 20x20 220 and 150, one flux more than the budget (curves of ekarus/og_extend.py, the same modes poked in both)
 One figure per sampling, <results of the system>/og_pca/og_pca_<system>_<sampling>.png: curves, effect of the first 3 components, scores,
 simulated against rebuilt curves; missing curves are left out and counted."""
 import os
@@ -21,14 +21,15 @@ CASES = ((40, 600), (40, 500), (20, 250), (13, 100), (10, 54)) if LBT else ((40,
 RM, SEE = ((0, 2, 3, 4), (0.7, 1.0, 1.3)) if LBT else ((0, 1, 2, 3, 4, 5), (1.0, 1.5, 2.0))
 if WIDE:
     CASES, RM, SEE = (CASES[0], (20, 220)), (2, 3, 4, 5, 6), (1.0, 1.25, 1.5, 1.75, 2.0)
-EXTRA = {CASES[0]: (220,)} if WIDE else {}                         # other numbers of controlled modes in the same figure
+EXTRA = {CASES[0]: (220,), (20, 220): (150,)} if WIDE else {}                         # other numbers of controlled modes in the same figure
+LEVELS = LV.WIDE_LEVELS if WIDE else LV.CALIB_LEVELS
 label = lambda lv: lv if isinstance(lv, str) else 'perfect'
 
 
 def curves(n, N):
     """OG curves of the first N modes, their (rMod, seeing, level, controlled modes) and the number of missing or wrong ones"""
     X, K, bad = [], [], 0
-    for c, rm, sg, lv in ((c, rm, sg, lv) for c in (N, *EXTRA.get((n, N), ())) for rm in RM for sg in SEE for lv in LV.CALIB_LEVELS[n]):
+    for c, rm, sg, lv in ((c, rm, sg, lv) for c in (N, *EXTRA.get((n, N), ())) for rm in RM for sg in SEE for lv in LEVELS[n]):
         t = f'pyr{rm:.1f}_{n}x{n}_s{seeing_tag(sg)}_{c}modes_'
         f = f'{CAL}/optgains/{t}{lv if isinstance(lv, str) else "c1.000-1.000-f1.00"}{"" if c == N else f"_poke{N}"}_og_pl.fits'
         x = fits.getdata(f)[:N].astype(float) if os.path.exists(f) and (label(lv) == 'perfect' or os.path.exists(f'{CAL}/loops/{t}{lv}.fits')) else np.zeros(1)

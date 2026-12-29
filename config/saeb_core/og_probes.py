@@ -89,7 +89,7 @@ def study(n, N):
     F = Fold(X[[i for i in np.flatnonzero(c) if K[i][1] != 1.5]], X[sel])
     g = F.V[:2].T @ np.linalg.inv(F.V[:2, d].T)
     for i in sel:
-        col = plt.cm.plasma(.85 * G.LV.CALIB_LEVELS[n].index(K[i][2]) / 4)
+        col = plt.cm.plasma(.85 * G.LEVELS[n].index(K[i][2]) / (len(G.LEVELS[n]) - 1))
         a[2].semilogx(J + 1, X[i], color=col, lw=1.3, ls='-' if K[i][3] == N else ':')
         a[2].semilogx(J + 1, F.mu + g @ (X[i][d] - F.mu[d]), 'k--', lw=.9)
         a[2].plot(np.array(d) + 1, X[i][d], 'o', color=col, mec='k', ms=6)

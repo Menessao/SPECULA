@@ -51,7 +51,7 @@ SCRATCH = f'{root_dir}/scratch_{os.getpid()}'                    # one per proce
 TEMP = f'{SCRATCH}/temp_overrides'
 os.makedirs(SCRATCH, exist_ok=True)
 max_modes = np.array([EK.NM[n] for n in n_subaps])
-n_modes = max_modes.copy()
+n_modes = np.array(sorted({*max_modes, *(int(c.split(':')[1]) for c in ARGS.cases or ())}))   # + the numbers of modes of --cases
 wanted = lambda n, N: not ARGS.cases or f'{n:.0f}:{N:.0f}' in ARGS.cases
 sys.path.insert(1, os.path.join(os.path.dirname(os.getcwd()), 'saeb_core'))
 from sampling import check_sampling
@@ -98,6 +98,8 @@ for i,n_subap in enumerate(n_subaps):
         for N in n_modes:
             if N > max_modes[i]:
                 break
+            if N not in max_modes and not wanted(n_subap, N):
+                continue
             rec_tag = tag+f'_{N:1.0f}modes'        
             if not os.path.exists(os.path.join(root_dir,'rec',rec_tag+'.fits')):
                 compute_and_save_rec(root_dir, im_tag=im_tag, rec_tag=rec_tag, Nmodes=N, overwrite=True)

@@ -12,7 +12,7 @@ say() { echo "$1 $(date '+%d %H:%M')"; }
 job() { local g=$1 n=$2; shift 2; CUDA_VISIBLE_DEVICES=$g python -u "$@" > $L/$n.log 2>&1 || echo "FAILED $n"; }
 check() { if grep -q '^FAILED' $L/chain.log; then say "STOPPED after $1"; exit 1; fi; say "$1 DONE"; }
 say START
-P="main_error_budget.py --products --cases 40:300 40:220 20:220 10:54 --rmods"
+P="main_error_budget.py --products --cases 40:300 40:220 20:220 20:150 10:54 --rmods"
 job 1 products_3 $P 3 & job 0 products_4 $P 4 & job 1 products_52 $P 5 2 & job 0 products_6 $P 6 & wait
 check PRODUCTS
 B="--seeings 1 1.5 2 --rmods"
@@ -26,7 +26,7 @@ for c in sys.argv[1:]:
     for rm in (2., 3., 4., 5., 6.):
         E.spectra.cache_clear(); E.spectra(rm)
 X
-PYTHONPATH=$PWD job 0 spectra_a $L/spectra.py 40:300 & PYTHONPATH=$PWD job 1 spectra_b $L/spectra.py 40:220 20:220 10:54 & wait
+PYTHONPATH=$PWD job 0 spectra_a $L/spectra.py 40:300 & PYTHONPATH=$PWD job 1 spectra_b $L/spectra.py 40:220 20:220 20:150 10:54 & wait
 check SPECTRA
 job 0 og_a og_extend.py 40:300 $B 3 5 & job 1 og_b og_extend.py 40:300 $B 4 & job 1 og_c og_extend.py 20:220 $B 3 4 5 & job 0 og_d og_extend.py 10:54 $B 3 4 5 & wait
 check "BUDGET OG"
@@ -45,7 +45,7 @@ laws() {  # GPU NSUB
 }
 (laws 0 40) & (laws 1 20) & wait
 check LAWS
-job 0 og_e og_extend.py 40:300 & job 1 og_f og_extend.py 40:220 --rmods 3 2 & job 1 og_g og_extend.py 40:220 --rmods 4 5 6 & job 0 og_h og_extend.py 20:220 & wait
+job 0 og_e og_extend.py 40:300 & job 1 og_f og_extend.py 40:220 --rmods 3 2 & job 1 og_g og_extend.py 40:220 --rmods 4 5 6 & job 0 og_h og_extend.py 20:220 & job 0 og_i og_extend.py 20:150 & wait
 check "WIDE OG"
 cd ../saeb_core; job 0 og_pca og_pca.py ekarus wide; job 0 og_probes og_probes.py ekarus wide
 check "ALL"

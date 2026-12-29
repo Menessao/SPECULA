@@ -1,4 +1,5 @@
-"""Optical gains outside the production grid, for the PCA of og_pca.py: rMod 6, 1.25" and 1.75", 40x40 controlling 220 modes.
+"""Optical gains outside the production grid, for the PCA of og_pca.py: rMod 6, 1.25" and 1.75", flux 30 (WIDE_LEVELS), 40x40 controlling 220 modes,
+20x20 controlling 150.
 With EKARUS_DM=oopao_meas: all the optical gains of those modes, the ones of the budget included (run_oopao_meas.sh).
 usage: python og_extend.py 40:350 20:220 40:220 [--rmods 2 3 4 5 6] [--seeings 1 1.25 1.5 1.75 2]     (cases: subapertures:controlled modes)
 Same method as main_error_budget.py (closed loops of loop_levels.py + perfect correction); existing files are kept, so it can be restarted.
@@ -6,7 +7,7 @@ Same method as main_error_budget.py (closed loops of loop_levels.py + perfect co
 - first design of a new loop: production OG of the closest rMod (<= 5), mean of the two closest seeings, 350-mode loops for 40:220. Only a
   starting point (margin |S| <= 6 dB): the OG is then measured around the phases of the simulated loop;
 - 40:220 pokes all the modes of the other 40x40 case (POKED: 350, 300 with the OOPAO modes), so that the curves have the same axis: files
-  ..._220modes_<level>_poke350_og_pl.fits;
+  ..._220modes_<level>_poke350_og_pl.fits; the same for 20:150 with the 220 modes of the 20x20;
 - perfect correction: 69 random screens (seed 1) without the controlled modes, poked with LoopLevels.calibrate instead of calib_simpc.yml."""
 import argparse
 import os
@@ -23,12 +24,12 @@ from astropy.io import fits
 import ekarus_setup as EK
 import eb_ekarus as E
 import loop_levels as LL
-from levels import CALIB_LEVELS, GRID_LEVELS, PERFECT
+from levels import CALIB_LEVELS, GRID_LEVELS, PERFECT, WIDE_LEVELS
 from specula.mmlib.save_correction_vector import level_tag, save_correction_vector
 from specula.mmlib.utils import seeing_tag
 
 ROOT, SIM = EK.ROOT, '/raid1/mmenessini/calibration/ekarus'
-POKED = {(40, 220): EK.NM[40]}
+POKED = {(40, 220): EK.NM[40], (20, 150): EK.NM[20]}
 PROD_N, PROD_RM, PROD_S = {40: 350, 20: 220, 10: 54}, 5.0, np.array([1.0, 1.5, 2.0])
 
 
@@ -95,7 +96,7 @@ if __name__ == '__main__':
                 while not all(os.path.exists(f'{ROOT}/{f}') for f in need):
                     print('waiting for', need, flush=True)
                     time.sleep(300)
-                for lv in CALIB_LEVELS[n]:
+                for lv in WIDE_LEVELS[n]:
                     if a.levels and (lv if LL.is_loop(lv) else 'perfect') not in a.levels:
                         continue
                     out = out_tag(rm, n, s, N, lv)
