@@ -3,7 +3,7 @@ usage: python og_pca.py dx|sx|ekarus [check]     check: only verify that every c
        python og_pca.py ekarus wide [check]      40x40 and 20x20 at rMod 2-6 and 1-2" in steps of 0.25"; 40x40 controlling 350 (OOPAO modes: 300) and 220 modes,
                                                  20x20 220 and 150, one flux more than the budget (curves of ekarus/og_extend.py, the same modes poked in both)
 One figure per sampling, <results of the system>/og_pca/og_pca_<system>_<sampling>.png: curves, effect of the first 3 components, scores,
-simulated against rebuilt curves; missing curves are left out and counted."""
+simulated against rebuilt curves; missing curves are left out and counted. og_pca_per_rmod_*: the same with one PCA for each rMod."""
 import os
 import sys
 import numpy as np
@@ -85,6 +85,49 @@ def figure(n, N, X, K):
     f.savefig(out, dpi=80); plt.close(f); print('  ', out)
 
 
+def figure_rmod(n, N, X, K):
+    """one PCA for each rMod (as in og_probes.py): a row per rMod with the curves, the effect of its first 2 components and the scores"""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    m, r_, lvs = np.arange(1, N + 1), np.array([k[0] for k in K]), [label(lv) for lv in LEVELS[n]]
+    col = {lv: plt.cm.plasma(.88 * i / (len(lvs) - 1)) for i, lv in enumerate(lvs)}
+    mk = dict(zip(SEE, 'o^s' if len(SEE) == 3 else 'ov^Ds'))
+    f, ax = plt.subplots(len(RM), 4, figsize=(19, 3.7 * len(RM)), squeeze=False)
+    for a, r in zip(ax, RM):
+        x, k = X[r_ == r], [q for q in K if q[0] == r]
+        mu = x.mean(0)
+        _, sv, V = np.linalg.svd(x - mu, full_matrices=False)
+        V = V * np.sign(V.sum(1, keepdims=True))
+        sc, fr = (x - mu) @ V.T, 100 * sv ** 2 / (sv ** 2).sum()
+        e = [np.sqrt(((mu + sc[:, :j] @ V[:j] - x) ** 2).mean(1)) for j in (1, 2, 3)]
+        print(f'   rMod {r}: PC1-3 {fr[0]:.2f} {fr[1]:.2f} {fr[2]:.2f} %; worst rms error with 1, 2, 3 components ' + ' '.join(f'{q.max():.4f}' for q in e))
+        for y, q in zip(x, k):
+            a[0].semilogx(m, y, color=col[label(q[2])], lw=1, alpha=.8, ls='-' if q[3] == N else ':')
+        a[0].semilogx(m, mu, 'k', lw=2.2)
+        a[0].set_title(f'rMod {r}: {len(x)} curves and their mean')
+        for j in (0, 1):
+            lo, hi = np.percentile(sc[:, j], [5, 95])
+            a[j + 1].fill_between(m, mu + lo * V[j], mu + hi * V[j], color='#0072B2', alpha=.13, lw=0)
+            for y, c, t in ((hi * V[j], '#0072B2', 'high score (95th percentile)'), (0, 'k', 'mean'), (lo * V[j], '#D55E00', 'low score (5th percentile)')):
+                a[j + 1].semilogx(m, mu + y, color=c, lw=1.8, label=t)
+            a[j + 1].set_title(f'rMod {r}: PC{j + 1}, {fr[j]:.1f} % of the variance')
+        for z, q in zip(sc, k):
+            a[3].plot(z[0], z[1], mk[q[1]], ms=6, mec=col[label(q[2])], mfc=col[label(q[2])] if q[3] == N else 'none')
+        a[3].set(title=f'rMod {r}: worst rms error with 2 PCs {e[1].max():.3f}', xlabel='PC1 score', ylabel='PC2 score')
+        for b in a[:3]:
+            b.set(xlabel='KL mode', ylabel='optical gain', ylim=(0.2, 1.05))
+    ax[0, 0].legend(handles=[plt.Line2D([], [], color=col[lv], lw=2, label=lv if lv == 'perfect' else f'{lv[1:]} e-') for lv in lvs], fontsize=8, ncol=2, loc='lower right')
+    ax[0, 1].legend(fontsize=8, loc='lower right')
+    ax[0, 3].legend(handles=[plt.Line2D([], [], marker=mk[s], ls='', color='grey', label=f'{s:g}"') for s in SEE], fontsize=8)
+    for b in ax.flat:
+        b.grid(alpha=.25); b.spines[['top', 'right']].set_visible(False)
+    t = f' (dotted, hollow: {EXTRA[n, N][0]} controlled modes)' if (n, N) in EXTRA else ''
+    f.suptitle(f'{"LBT " if LBT else ""}{SYS}, {n}x{n}, {N} modes: one PCA for each rMod{t}', fontsize=14, y=.998); f.tight_layout()
+    out = f'{OUT}/og_pca_per_rmod_{SYS}_{n}x{n}_{N}modes{"_rmod2-6" if WIDE else ""}.png'
+    f.savefig(out, dpi=80); plt.close(f); print('  ', out)
+
+
 if __name__ == '__main__':
     wrong = 0
     for n, N in CASES:
@@ -92,4 +135,5 @@ if __name__ == '__main__':
         wrong += bad
         if 'check' not in sys.argv and len(X) > 4:
             figure(n, N, X, K)
+            figure_rmod(n, N, X, K)
     sys.exit(bool('check' in sys.argv and wrong))
