@@ -5,10 +5,12 @@ functions and the calibrations do not change. On-axis source at infinity only (n
 band_angles (wind directions [deg], one per layer): the screens are limited to the band of the pupil grid (square, in the pupil axes),
 otherwise the fine pixels fold the power above its Nyquist frequency back below it (75-98 cycles/pupil: +23 % of the variance), and the
 mean loss of the two linear interpolations, sqrt((2 + cos(2 pi f)) / 3) in amplitude each, is compensated.
-margin [pupil pixels]: layers wider than the pupil by this much on every side. Without it (default) the rotation by the wind direction
+margin [pupil pixels]: layers wider than the pupil by this much on every side (default 4). With 0 the rotation by the wind direction
 takes edge pixels of the pupil from outside the window, where the phase is zero: up to ~1000 nm of error in the outer 0.5 px of the radius,
-1.5" fitting of 350 ekarus modes 60 nm instead of 46 (2026-12-28; the standard AtmoEvolution with fov = 0 has the same defect)."""
+1.5" fitting of 350 ekarus modes 60 nm instead of 46. The standard AtmoEvolution has the same defect with fov = 0: keep fov > 0 in the yml.
+Loops run before 2026-12-29 had margin 0 (e2e_sensitivity.py excepted): optical gains right within 0.3 %, total residuals too high."""
 import copy
+import warnings
 import numpy as np
 from specula.data_objects.layer import Layer
 from specula.data_objects.simul_params import SimulParams
@@ -18,13 +20,16 @@ from specula.processing_objects.atmo_evolution import AtmoEvolution, ATMO_WAVELE
 
 class FineAtmoEvolution(AtmoEvolution):
     def __init__(self, simul_params: SimulParams, L0: float, heights: list, Cn2: list, oversampling: int = 2, screens_dir: str = "",
-                 pixel_phasescreens: int = 8192, seed: int = 1, band_angles: list = None, margin: int = 0, target_device_idx: int = None,
+                 pixel_phasescreens: int = 8192, seed: int = 1, band_angles: list = None, margin: int = 4, target_device_idx: int = None,
                  precision: int = None):
         self.step, self.band_angles, self.margin = int(oversampling), band_angles, int(margin)               # used by compute(), called by super().__init__
         fine = copy.copy(simul_params)
         fine.pixel_pupil, fine.pixel_pitch = (simul_params.pixel_pupil + 2 * self.margin) * self.step, simul_params.pixel_pitch / self.step
-        super().__init__(fine, L0=L0, heights=heights, Cn2=Cn2, data_dir=screens_dir, fov=0.0, pixel_phasescreens=pixel_phasescreens,
-                         seed=seed, target_device_idx=target_device_idx, precision=precision)
+        with warnings.catch_warnings():
+            if self.margin > 0:                                    # 'fine' already has the margin: the warning on fov = 0 does not apply
+                warnings.filterwarnings('ignore', message='.*layers as wide as the pupil')
+            super().__init__(fine, L0=L0, heights=heights, Cn2=Cn2, data_dir=screens_dir, fov=0.0, pixel_phasescreens=pixel_phasescreens,
+                             seed=seed, target_device_idx=target_device_idx, precision=precision)
         self.n_coarse = simul_params.pixel_pupil
         self.coarse_list = [Layer(self.n_coarse, self.n_coarse, simul_params.pixel_pitch, h, precision=self.precision,
                                   target_device_idx=self.target_device_idx) for h in heights]

@@ -49,7 +49,7 @@ atmo:
   Cn2:               [0.59, 0.02, 0.04, 0.06, 0.01, 0.05, 0.09, 0.04, 0.05, 0.05]        # Cn2 fractions (sum = 1.0)
   # heights:           [103, 725, 2637, 11068] # [m] Ground, mid, high layers at 0 zenith angle
   # Cn2:               [0.70, 0.06, 0.14, 0.10]        # Cn2 fractions (sum = 1.0)
-  fov:               0.0                    # [arcsec] Field of view
+  fov:               2.0                    # [arcsec] keep > 0: layers as wide as the pupil lose its edge pixels in the rotation by the wind direction (saeb_core/fine_atmo.py)
   inputs:
     seeing:          'seeing.output'
     wind_speed:      'wind_speed.output'

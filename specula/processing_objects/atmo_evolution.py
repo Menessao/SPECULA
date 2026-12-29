@@ -1,3 +1,4 @@
+import warnings
 from typing import List
 from specula import ASEC2RAD, np, fuse
 from specula.base_processing_obj import BaseProcessingObj, InputDesc, OutputDesc
@@ -121,7 +122,8 @@ class AtmoEvolution(BaseProcessingObj):
         data_dir : str
             Directory path for storing/loading phase screen data (automatically set by simul.py).
         fov : float [arcsec], optional
-            Field of view in arcseconds. Default is 0.0.
+            Field of view in arcseconds. Default is 0.0. With 0 the layers are as wide as the pupil
+            and lose its edge pixels in the rotation by the wind direction (a warning is given).
         pixel_phasescreens : int [1], optional
             Size of the square phase screens in pixels. Default is 8192.
         seed : int [1], optional
@@ -202,6 +204,11 @@ class AtmoEvolution(BaseProcessingObj):
         if self.pixel_square_phasescreens < max(self.pixel_layer):
             raise ValueError('Error: phase-screens dimension must be'
                              'greater than layer dimension!')
+
+        if min(self.pixel_layer) <= self.pixel_pupil:
+            warnings.warn(f'{type(self).__name__}: layers as wide as the pupil. Their rotation by the '
+                          'wind direction sets some pixels on the pupil edge to zero phase (false '
+                          'high-order residual). Use fov > 0.', RuntimeWarning, stacklevel=2)
 
         # Initialize layer list with correct heights
         self.layer_list = []
